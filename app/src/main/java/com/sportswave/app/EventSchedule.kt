@@ -9,10 +9,28 @@ enum class AiringPhase { UPCOMING, AIRING, ENDED }
 object EventSchedule {
     private val squadPattern=Regex("(?i)women|ladies|female|feminin|سيدات|نساء|u[ -]?(?:17|18|19|20|21|23)|under[ -]?(?:17|18|19|20|21|23)")
     private val squads=java.util.concurrent.ConcurrentHashMap<String,String>()
+    private val terminalStatuses = setOf("full time", "ft", "final", "finished", "cancelled", "canceled", "postponed", "abandoned", "forfeit", "retired")
+    fun confirmedLive(event: Event, now: Instant = Instant.now()): Boolean {
+        val status = event.status.lowercase(Locale.ROOT)
+        val live = status == "live" || status.startsWith("live ·") || status == "in progress · provider score"
+        val age = now.toEpochMilli() - event.statusUpdatedAt
+        return live && event.statusUpdatedAt > 0 && age in 0L..180_000L
+    }
+
     fun phase(event: Event, now: Instant = Instant.now()): AiringPhase {
-        val start=runCatching { Instant.parse(event.startUtc) }.getOrNull() ?: return AiringPhase.UPCOMING
-        val end=runCatching { Instant.parse(event.endUtc) }.getOrNull() ?: start.plus(Duration.ofHours(when(event.sport) { "Cricket", "Golf", "Cycling" -> 8L; "Motorsport", "Tennis" -> 4L; else -> 3L }))
-        return when { now<start -> AiringPhase.UPCOMING; now>=end || event.status.lowercase(Locale.ROOT) in setOf("full time","final","finished","cancelled","canceled","postponed") -> AiringPhase.ENDED; else -> AiringPhase.AIRING }
+        val start = runCatching { Instant.parse(event.startUtc) }.getOrNull() ?: return AiringPhase.UPCOMING
+        if (event.status.lowercase(Locale.ROOT) in terminalStatuses) return AiringPhase.ENDED
+        if (confirmedLive(event, now)) return AiringPhase.AIRING
+        val end = runCatching { Instant.parse(event.endUtc) }.getOrNull() ?: start.plus(Duration.ofHours(when (event.sport) {
+            "Cricket", "Golf", "Cycling" -> 8L
+            "Motorsport", "Tennis" -> 4L
+            else -> 3L
+        }))
+        return when {
+            now < start -> AiringPhase.UPCOMING
+            now >= end -> AiringPhase.ENDED
+            else -> AiringPhase.AIRING
+        }
     }
     private fun participant(e:Event,name:String)=TeamIdentity.key(e.sport,TeamIdentity.country(name).first,e.competition)
     private fun squad(e:Event):String {
@@ -48,16 +66,23 @@ object EventSchedule {
         return value.copy(home=value.away,away=value.home,homeCrest=value.awayCrest,awayCrest=value.homeCrest,
             score=score?.let { "${it.groupValues[2]} – ${it.groupValues[1]}" }.orEmpty())
     }
-    private fun rank(e:Event)=when { e.listingSource.startsWith("ESPN") || e.listingSource=="Public scores"->5;e.listingSource=="FilGoal"->4;e.listingSource=="Yacine calendar"->3;e.listingSource=="beIN MENA guide"->2;else->1 }
+    private fun rank(e: Event): Int = when (val source = e.statusSource.ifBlank { e.listingSource }) {
+        "FilGoal" -> 4
+        "Yacine calendar" -> 3
+        "beIN MENA guide" -> 2
+        else -> if (source.startsWith("ESPN") || source == "Public scores") 5 else 1
+    }
     private fun combine(old:Event,raw:Event):Event {
         val value=ordered(old,raw)
-        val authoritative=if(rank(value)>rank(old)) value else old
+        val authoritative=if (compareValuesBy(value, old, ::rank, Event::statusUpdatedAt) > 0) value else old
         val secondary=if(authoritative===old) value else old
         return SportsBranding.enrich(old.copy(
             broadcasts=(old.broadcasts+value.broadcasts+(if(old.sourceId.isNotBlank() && value.sourceId.isNotBlank() && old.sourceId!=value.sourceId) listOf(Broadcast(sourceId=old.sourceId),Broadcast(sourceId=value.sourceId)) else emptyList())).distinct(),
             sourceId=old.sourceId.ifBlank { value.sourceId },
             homeCrest=old.homeCrest.ifBlank { value.homeCrest },awayCrest=old.awayCrest.ifBlank { value.awayCrest },
-            score=authoritative.score.takeUnless { it.isBlank() || it=="—" } ?: secondary.score,
+            score=if (authoritative.statusUpdatedAt > 0) authoritative.score
+                else authoritative.score.takeUnless { it.isBlank() || it=="—" } ?: secondary.score,
+            statusUpdatedAt=authoritative.statusUpdatedAt, statusSource=authoritative.statusSource.ifBlank { authoritative.listingSource },
             status=authoritative.status.ifBlank { secondary.status },endUtc=old.endUtc.ifBlank { value.endUtc },
             watchPages=(old.watchPages+value.watchPages).distinctBy { "${it.provider}|${it.url}|${it.eventId}" }))
     }

@@ -38,6 +38,16 @@ class PublicChannelStreamsTest {
         assertNull(PublicChannelStreams.resolve(source.copy(integration="")))
         assertNull(PublicChannelStreams.resolve(source.copy(channelId="1")))
     }
+    @Test fun unlockedAlkassChannelsCanBeRoutedBeforeAnyYacineSync() {
+        val channels = AlkassApi.channels
+        assertEquals(listOf("Alkass 1","Alkass 2","Alkass 3","Alkass 4"),channels.map { it.name })
+        for (channel in channels) {
+            assertTrue(channel.url.isEmpty())
+            assertTrue(Catalog.continuousSports.contains(channel))
+            val event = Catalog.events.first().copy(sourceId="yacine-${channel.channelId}")
+            assertEquals(listOf(channel),BroadcastRouting.matches(event,Catalog.channels))
+        }
+    }
     @Test fun publicSportsAreAvailableBeforeSyncAndReplaceOnlyTheirExactProviderIds() {
         val sports=PublicChannelStreams.sports
         assertEquals(6,sports.size)
@@ -45,7 +55,7 @@ class PublicChannelStreamsTest {
         for(channel in sports) {
             assertEquals("yacine",channel.integration)
             assertEquals(channel.url,PublicChannelStreams.resolve(channel)!!.url)
-            assertTrue(ProviderRecovery.shouldTryOriginalProvider(channel,channel.url,emptySet()))
+            assertTrue(ProviderRecovery.shouldTryOriginalProvider(PublicChannelStreams.resolve(channel)!!,emptySet()))
             assertTrue(Catalog.channels.any { it.id==channel.id })
             assertTrue(Catalog.validUrl(channel.url))
             val providerSource=source.copy(channelId=channel.channelId)

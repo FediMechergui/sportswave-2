@@ -99,6 +99,7 @@ class CatalogInstrumentation : Instrumentation() {
     private var auditPublic=false
     private var auditCatalog:String?=null
     private var auditBuffering=false
+    private var auditEmbeddedPage: String? = null
     private var auditWebRecovery=false
     private var auditCalendar=false
     private var auditDate: java.time.LocalDate?=null
@@ -106,11 +107,12 @@ class CatalogInstrumentation : Instrumentation() {
     private var auditScores=false
     private var uiFixtureMode:String?=null
     private var auditSourceIds=emptySet<String>()
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); auditWebRecovery=arguments?.getString("auditWebRecovery")=="true"; auditBuffering=arguments?.getString("auditBuffering")=="true"; auditDate=arguments?.getString("auditDate")?.let { java.time.LocalDate.parse(it) }; auditStreamIndex=arguments?.getString("auditStreamIndex")?.toInt() ?: 0; require(auditStreamIndex in 0..7); uiFixtureMode=arguments?.getString("uiFixtures"); sessionCatalog=arguments?.getString("sessionCatalog"); auditPublic=arguments?.getString("auditPublic")=="true"; auditCatalog=arguments?.getString("auditCatalog"); auditCalendar=arguments?.getString("auditCalendar")=="true"; auditScores=arguments?.getString("auditScores")=="true"; auditSourceIds=arguments?.getString("auditSources")?.split(",")?.toSet() ?: emptySet(); require(auditSourceIds.size<=100 && auditSourceIds.all { it.matches(Regex("[a-zA-Z0-9_-]{1,80}")) }); start() }
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); auditEmbeddedPage=arguments?.getString("auditEmbeddedPage"); auditWebRecovery=arguments?.getString("auditWebRecovery")=="true"; auditBuffering=arguments?.getString("auditBuffering")=="true"; auditDate=arguments?.getString("auditDate")?.let { java.time.LocalDate.parse(it) }; auditStreamIndex=arguments?.getString("auditStreamIndex")?.toInt() ?: 0; require(auditStreamIndex in 0..7); uiFixtureMode=arguments?.getString("uiFixtures"); sessionCatalog=arguments?.getString("sessionCatalog"); auditPublic=arguments?.getString("auditPublic")=="true"; auditCatalog=arguments?.getString("auditCatalog"); auditCalendar=arguments?.getString("auditCalendar")=="true"; auditScores=arguments?.getString("auditScores")=="true"; auditSourceIds=arguments?.getString("auditSources")?.split(",")?.toSet() ?: emptySet(); require(auditSourceIds.size<=100 && auditSourceIds.all { it.matches(Regex("[a-zA-Z0-9_-]{1,80}")) }); start() }
     override fun onStart() {
         val result=Bundle()
         val prefs=targetContext.getSharedPreferences("sportswave-tests",0)
         try {
+            auditEmbeddedPage?.let { EmbeddedPlayerAudit.run(this, it); return }
             if(auditWebRecovery) { WebRecoveryAudit.run(this); return }
             if(auditBuffering) { BufferingAudit.run(this); return }
             if(auditScores) {
@@ -254,6 +256,7 @@ class CatalogInstrumentation : Instrumentation() {
             val providerSource=com.sportswave.app.YacineApi.parseChannels(JSONArray().put(JSONObject().put("id","123").put("name","beIN SPORTS 1").put("logo","https://example.com/channel.png")),com.sportswave.app.YacineApi.DEFAULT_ENDPOINT,"beIN SPORTS (720P)").single()
             check(providerSource.url.isEmpty() && providerSource.integration=="yacine" && providerSource.provider=="beIN")
             store.cacheProviderChannels("456",listOf(providerSource))
+            store.setProviderEndpoint(com.sportswave.app.YacineApi.LEGACY_ENDPOINT)
             check(store.providerChannels("456").single()==providerSource && store.all().any { it.id==providerSource.id })
             val record=JSONObject().put("url_type",3).put("url","https://example.com/live.m3u8").put("user_agent","ProviderAgent").put("headers",JSONObject().put("X-Provider","value")).put("drm",JSONObject.NULL)
             val playback=com.sportswave.app.YacineApi.parsePlayback(JSONArray().put(record),providerSource)
@@ -277,6 +280,8 @@ class CatalogInstrumentation : Instrumentation() {
             publicAlkass.put("is_locked",true)
             check(com.sportswave.app.AlkassApi.parse(JSONArray().put(publicAlkass),1,providerSource)==null)
             publicAlkass.put("is_locked",false).put("is_premium",12)
+            check(com.sportswave.app.AlkassApi.parse(JSONArray().put(publicAlkass),1,providerSource)==null)
+            publicAlkass.remove("is_premium")
             check(com.sportswave.app.AlkassApi.parse(JSONArray().put(publicAlkass),1,providerSource)==null)
             store.cacheProviderPackages(listOf(com.sportswave.app.ChannelPackage("456","SPORTS",0)),true)
             check(store.providerPackages().single().id=="456" && store.providerSources().any { it.id==providerSource.id })

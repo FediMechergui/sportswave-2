@@ -69,6 +69,6 @@ object PublicChannelStreams {
             ?: (PublicChannelMetadata.records+PublicChannelMetadata.sportsRecords).singleOrNull { (_,name,category) -> name==source.name && category==source.catalogCategory }?.first
             ?: return null
         val url=streams[id] ?: sports.firstOrNull { it.channelId==id }?.url ?: return null
-        return source.copy(url=url,mime="application/x-mpegURL",headers=emptyMap(),userAgent="SportsWave/1.0",allowHttp=false,licenseUrl="",licenseHeaders=emptyMap(),sessionSnapshot=false)
+        return source.copy(url=url,mime="application/x-mpegURL",headers=emptyMap(),userAgent="SportsWave/1.0",allowHttp=false,licenseUrl="",licenseHeaders=emptyMap(),sessionSnapshot=false,broadcasterFeed=true)
     }
 }

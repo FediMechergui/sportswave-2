@@ -7,17 +7,35 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.net.ssl.HttpsURLConnection
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
-data class ScheduleResult(val events: List<Event>, val errors: List<String>)
+data class ScheduleResult(val listings: List<Event>, val errors: List<String>) {
+    val events: List<Event> by lazy { EventSchedule.merge(listings) }
+
+    fun retainedListings(cached: List<Event>): List<Event> {
+        val refreshed = listings.mapTo(hashSetOf()) { it.listingSource to it.id }
+        return cached.filter { event ->
+            val provider = when (event.listingSource) {
+                "beIN MENA guide" -> "beIN guide"
+                "VIPRow" -> ViprowGuide.sectionSource(event) ?: event.listingSource
+                else -> event.listingSource
+            }
+            provider in errors || ("$provider (partial)" in errors && (event.listingSource to event.id) !in refreshed)
+        }
+    }
+}
 
 /** Calendar metadata only. Playback sessions are still resolved at the time of watching. */
 object ScheduleFeeds {
     fun eventJson(e: Event): JSONObject = JSONObject().put("id",e.id).put("sport",e.sport).put("competition",e.competition).put("home",e.home).put("away",e.away).put("startUtc",e.startUtc).put("endUtc",e.endUtc)
-        .put("homeCrest",e.homeCrest).put("awayCrest",e.awayCrest).put("status",e.status).put("listingSource",e.listingSource).put("description",e.description).put("sourceId",e.sourceId).put("demo",e.demo).put("score",e.score)
+        .put("homeCrest",e.homeCrest).put("awayCrest",e.awayCrest).put("status",e.status).put("listingSource",e.listingSource).put("description",e.description).put("sourceId",e.sourceId).put("demo",e.demo).put("score",e.score).put("statusSource",e.statusSource).put("statusUpdatedAt",e.statusUpdatedAt)
         .put("broadcasts",JSONArray(e.broadcasts.map { JSONObject().put("provider",it.provider).put("channelId",it.channelId).put("channelName",it.channelName).put("sourceId",it.sourceId) })).put("watchPages",WebProviders.pagesJson(e.watchPages))
     fun eventFromJson(o: JSONObject): Event {
         val refs=o.optJSONArray("broadcasts") ?: JSONArray()
-        return Event(o.getString("id"),o.getString("sport"),o.optString("competition"),o.getString("home"),o.optString("away"),0,0,imageFor(o.getString("sport")),startUtc=o.getString("startUtc"),endUtc=o.optString("endUtc"),demo=o.optBoolean("demo"),sourceId=o.optString("sourceId"),score=o.optString("score"),
+        return Event(o.getString("id"),o.getString("sport"),o.optString("competition"),o.getString("home"),o.optString("away"),0,0,imageFor(o.getString("sport")),startUtc=o.getString("startUtc"),endUtc=o.optString("endUtc"),demo=o.optBoolean("demo"),sourceId=o.optString("sourceId"),score=o.optString("score"),statusSource=o.optString("statusSource"),statusUpdatedAt=o.optLong("statusUpdatedAt"),
             homeCrest=o.optString("homeCrest"),awayCrest=o.optString("awayCrest"),status=o.optString("status"),listingSource=o.optString("listingSource"),description=o.optString("description"),
             broadcasts=(0 until refs.length()).map { val r=refs.getJSONObject(it); Broadcast(r.optString("provider"),r.optString("channelId"),r.optString("channelName"),r.optString("sourceId")) },watchPages=WebProviders.parsePages(o.optJSONArray("watchPages")))
     }
@@ -32,17 +50,81 @@ object ScheduleFeeds {
             return JSONObject(out.toString("UTF-8"))
         } finally { c.disconnect() }
     }
-    fun load(date: LocalDate, endpoint: String): ScheduleResult {
-        val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
-        try {
-            val jobs=listOf("beIN guide" to pool.submit<List<Event>> { bein(date) },"Yacine calendar" to pool.submit<List<Event>> { YacineApi.events(endpoint) })
-            val extra=pool.submit<ScheduleResult> { ExtraScheduleFeeds.load(date) }
-            val errors=mutableListOf<String>(); val events=mutableListOf<Event>()
-            jobs.forEach { (name,job) -> runCatching { job.get() }.onSuccess { events.addAll(it) }.onFailure { errors.add(name) } }
-            runCatching { extra.get(100,java.util.concurrent.TimeUnit.SECONDS) }.onSuccess { events+=it.events;errors+=it.errors }.onFailure { errors+="Additional providers";extra.cancel(true) }
-            return ScheduleResult(EventSchedule.merge(events.filter { ExtraScheduleFeeds.onDate(it,date) }),errors)
-        } finally { pool.shutdownNow() }
+    fun load(date: LocalDate, endpoint: String, onPartial: ((List<Event>) -> Unit)? = null): ScheduleResult {
+        val tasks = listOf<Pair<String, () -> List<Event>>>(
+            "beIN guide" to { bein(date) },
+            "Yacine calendar" to { YacineApi.events(endpoint) }
+        ) + ExtraScheduleFeeds.tasks(date)
+        return collect(date, tasks, onPartial)
     }
+
+    internal fun collect(
+        date: LocalDate, tasks: List<Pair<String, () -> List<Event>>>,
+        onPartial: ((List<Event>) -> Unit)? = null, timeoutMillis: Long = 35_000L
+    ): ScheduleResult {
+        val pool = Executors.newFixedThreadPool(10)
+        val completed = ExecutorCompletionService<List<Event>>(pool)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val jobs = tasks.map { (_, fetch) -> completed.submit(Callable { fetch() }) }
+        try {
+            var partialSent = false
+            for (i in jobs.indices) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) break
+                val job = completed.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                if (!partialSent && onPartial != null) {
+                    val rows = try { job.get() } catch (_: java.util.concurrent.ExecutionException) { continue }
+                    val visible = listingsForDate(rows, date)
+                    if (visible.isNotEmpty()) {
+                        partialSent = true
+                        onPartial(visible)
+                    }
+                }
+            }
+
+            // Preserve submission order for deterministic joins when multiple scoreboards include the same match.
+            val listings = mutableListOf<Event>()
+            val successes = mutableSetOf<String>()
+            val failed = mutableSetOf<String>()
+            for ((i, job) in jobs.withIndex()) {
+                val provider = tasks[i].first
+                if (!job.isDone) {
+                    job.cancel(true)
+                    failed += provider
+                    continue
+                }
+                try {
+                    listings += job.get()
+                    successes += provider
+                } catch (_: java.util.concurrent.ExecutionException) {
+                    failed += provider
+                }
+            }
+            val errors = failed.map { if (it in successes) "$it (partial)" else it }
+            val visible = listingsForDate(listings, date).distinctBy { Triple(it.listingSource, it.id, it.startUtc) }
+            return ScheduleResult(visible, errors)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    internal fun listingsForDate(
+        listings: List<Event>, date: LocalDate, zone: ZoneId = ZoneId.systemDefault(), now: Instant = Instant.now()
+    ): List<Event> {
+        val (selected, outside) = listings.partition { ExtraScheduleFeeds.onDate(it, date, zone, now) }
+        if (date != now.atZone(zone).toLocalDate()) return selected
+        val midnight = date.atStartOfDay(zone).toInstant()
+        val overnight = selected.filter { event ->
+            Instant.parse(event.startUtc) < midnight && EventSchedule.phase(event, now) == AiringPhase.AIRING
+        }.groupBy { it.sport }
+        if (overnight.isEmpty()) return selected
+        // A scoreboard can confirm overtime after midnight while its matching watch page only gives kickoff.
+        return selected + outside.filter { row ->
+            (row.watchPages.isNotEmpty() || row.broadcasts.isNotEmpty()) &&
+                overnight[row.sport].orEmpty().any { EventSchedule.sameContest(it, row) }
+        }
+    }
+
     private fun bein(date: LocalDate): List<Event> {
         val channels=get("https://www.beinsports.com/api/opta/tv-channel?region=en-mena").getJSONArray("rows")
         val ids=(0 until channels.length()).map { channels.getJSONObject(it).getString("id") }.toSet()

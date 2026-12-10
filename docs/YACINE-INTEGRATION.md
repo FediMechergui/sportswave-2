@@ -14,7 +14,11 @@ Version 1.0.5 includes 36 verified public HTTPS alternatives for failing catalog
 
 Alkass uses the broadcaster's public `https://shoofapi.alkass.net/Shoof/liveV3.php` metadata to obtain a current HTTPS HLS URL when the record is unlocked and non-premium. Alkass 1–4 rendered video in the signed v1.0.4 APK on a fresh emulator without companion apps. Records 5–8 were locked/premium and are not unlocked by this integration. The ordinary Yacine resolver remains the fallback when no public broadcaster record is available. Signed URLs stay in memory. Catalog completeness does not imply every upstream stream is available; HTTP errors and geographic restrictions remain provider-controlled.
 
-The service address defaults to the observed `http://def67.ycnapi.com/api/`. The original API uses unencrypted HTTP in the verified flow. The Channels screen has a Service address setting because this host may change. Changing it clears the old catalog cache. This does not weaken HTTPS certificate checks or change the separate generic resolver's HTTPS requirement.
+SportsWave uses the last service address observed in the original app, `http://def001.ycnapi.com/api/`. Stored references to the previous `def67` address migrate to that default. The 10 December 2026 check could not reach the default catalog, and no newer publisher-confirmed address was found. A user-supplied service address stays scoped to that service. Saving the current address retains its cached listings. [October host migration](BEIN-RECOVERY-2026-10-28.md)
+
+Fresh Android installs include Alkass 1–4 with the original catalog channel IDs. On opening a channel, SportsWave asks Shoof for its current public feed and checks the channel’s access flags. On 10 December 2026 the broadcaster listed all four as unlocked and each returned a decodable H.264 frame. It listed Alkass 5–8 as locked and premium. [Shoof live channel data](https://shoofapi.alkass.net/Shoof/liveV3.php)
+
+On 10 December 2026 the public DNS lookup for the configured Yacine service, `def001.ycnapi.com`, returned NXDOMAIN. Until the provider publishes a working address, the Android channel screen retains cached listings and offers ten regional broadcaster feeds independent of Yacine. **Service address** accepts an updated provider URL. [Service DNS record](https://dns.google/resolve?name=def001.ycnapi.com&type=A)
 
 Two backend calls may return the same still-current URL. Fetching the current record does not guarantee a distinct signature for every opening; URL issuance and delivery availability remain server-controlled.
 

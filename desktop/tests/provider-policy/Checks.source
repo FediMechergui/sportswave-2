@@ -1,0 +1,38 @@
+using Microsoft.Web.WebView2.Core;
+using SportsWave;
+
+const string origin = "https://wideiptv.top";
+const string channel = origin + "/player/beINAR";
+const string renewal = origin + "/api/refresh_token.php";
+var bein = ProviderWatch.Bein("freeshot-bein-1");
+var other = ProviderWatch.Viprow("/basketball/fixture-online-stream");
+var count = 0;
+
+// Exercise URL and browser-origin metadata only. No provider payload or credential enters this test.
+void Check(bool expected, string description, ProviderWatch? provider = null, string url = renewal, string method = "POST",
+    CoreWebView2WebResourceContext context = CoreWebView2WebResourceContext.Fetch,
+    CoreWebView2WebResourceRequestSourceKinds source = CoreWebView2WebResourceRequestSourceKinds.Document,
+    string from = origin, string referrer = channel, string site = "same-origin")
+{
+    if ((provider ?? bein).AllowsRenewal(url, method, context, source, from, referrer, site) != expected)
+        throw new Exception(description);
+    count++;
+}
+
+Check(true, "Same-origin renewal from the selected player");
+Check(true, "XHR with a channel-specific referrer", context: CoreWebView2WebResourceContext.XmlHttpRequest, from: "", site: "");
+Check(true, "Browser supplies origin without referrer", referrer: "");
+Check(true, "Same-origin Fetch Metadata with suppressed referrer", from: "", referrer: "");
+Check(false, "Unrelated provider", provider: other);
+Check(false, "GET is not a renewal", method: "GET");
+Check(false, "Cross-origin page", from: "https://freeshot.live");
+Check(false, "Other player even on same origin", referrer: origin + "/player/beINAR2");
+Check(false, "Cross-site Fetch Metadata", site: "cross-site");
+Check(false, "No origin evidence", from: "", referrer: "", site: "");
+Check(false, "Redirected host", url: "https://example.invalid/api/refresh_token.php");
+Check(false, "Unexpected query", url: renewal + "?unexpected=1");
+Check(false, "Frame navigation", context: CoreWebView2WebResourceContext.Document);
+Check(false, "Worker request", source: CoreWebView2WebResourceRequestSourceKinds.ServiceWorker);
+if (bein.AllowsTop(renewal) || bein.AllowsFrame(renewal) || bein.AllowsTop("https://example.invalid/"))
+    throw new Exception("A renewal URL or external destination became a navigation target");
+Console.WriteLine($"PASS: {count} isolated provider renewal cases and navigation restrictions.");

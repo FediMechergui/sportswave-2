@@ -20,8 +20,8 @@ android {
         applicationId = "com.sportswave.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.0.18"
+        versionCode = 21
+        versionName = "1.0.20"
         testInstrumentationRunner = "com.sportswave.app.tests.CatalogInstrumentation"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

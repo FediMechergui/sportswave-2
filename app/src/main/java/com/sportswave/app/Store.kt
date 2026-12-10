@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class Store(context: Context, preferenceName: String = "sportswave") {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
     private fun playbackKey(source: Source): String {
         val bundledProviderChannel=PublicChannelStreams.sports.any { it.id==source.id } && YacineApi.canonicalEndpoint(source.serviceUrl) in listOf("",YacineApi.DEFAULT_ENDPOINT)
@@ -22,24 +23,37 @@ class Store(context: Context, preferenceName: String = "sportswave") {
     fun savedEvents(): List<Event> = runCatching {
         val a=JSONArray(prefs.getString("saved_event_details","[]")); (0 until a.length()).map { ScheduleFeeds.eventFromJson(a.getJSONObject(it)) }
     }.getOrDefault(emptyList())
+    private fun sameSavedEvent(current: Event, previous: Event): Boolean =
+        current.id == previous.id || EventSchedule.sameContest(current, previous) ||
+            OfficialCoverage.roundId(appContext, current)?.let { it == OfficialCoverage.roundId(appContext, previous) } == true
+
     fun toggleEvent(event: Event) {
         val ids=saved().toMutableSet(); val previous=savedEvents()
-        val matches=previous.filter { it.id==event.id || EventSchedule.sameContest(event,it) }
+        val matches=previous.filter { sameSavedEvent(event,it) }
         val wasSaved=event.id in ids || matches.any { it.id in ids }
         ids.remove(event.id);matches.forEach { ids.remove(it.id) }
         val details=previous.filterNot { old -> matches.any { it.id==old.id } }.toMutableList()
         if(!wasSaved) { ids.add(event.id);details.add(event) }
         prefs.edit().putStringSet("saved",ids).putString("saved_event_details",JSONArray(details.map { ScheduleFeeds.eventJson(it) }).toString()).apply()
     }
-    fun isEventSaved(event:Event):Boolean = event.id in saved() || savedEvents().any { it.id in saved() && EventSchedule.sameContest(event,it) }
+    fun isEventSaved(event:Event):Boolean = event.id in saved() || savedEvents().any { it.id in saved() && sameSavedEvent(event,it) }
     fun custom(): List<Source> = runCatching { parse(prefs.getString("sources", "[]")!!) }.getOrDefault(emptyList())
-    fun all(): List<Source> = (custom() + providerSources() + Catalog.channels + Catalog.samples).distinctBy { it.id }
+    fun all(): List<Source> = (custom() + providerSources() + Catalog.channels + Catalog.samples + WebProviders.legacyChannels).distinctBy { it.id }
     fun providerEndpoint(): String = YacineApi.canonicalEndpoint(prefs.getString("yacine_endpoint",YacineApi.DEFAULT_ENDPOINT)!!)
-    @Synchronized fun setProviderEndpoint(value: String) { require(YacineApi.validEndpoint(value)); val editor=prefs.edit().putString("yacine_endpoint",value).remove("yacine_packages").remove("yacine_synced_at"); prefs.all.keys.filter { it.startsWith("yacine_channels_") }.forEach { editor.remove(it) }; editor.apply() }
+    @Synchronized fun setProviderEndpoint(value: String) {
+        require(YacineApi.validEndpoint(value))
+        val endpoint = YacineApi.canonicalEndpoint(value)
+        if (endpoint == providerEndpoint()) return
+        val editor = prefs.edit().putString("yacine_endpoint",endpoint).remove("yacine_packages")
+            .remove("yacine_synced_at").remove("yacine_package")
+        prefs.all.keys.filter { it.startsWith("yacine_channels_") }.forEach { editor.remove(it) }
+        editor.apply()
+    }
     fun selectedPackage(): String = prefs.getString("yacine_package","")!!
     fun catalogSyncedAt(): Long = if(prefs.getString("yacine_catalog_revision","")=="2026-10-29") prefs.getLong("yacine_synced_at",0) else 0
     fun providerPackages(): List<ChannelPackage> = runCatching { val a=JSONArray(prefs.getString("yacine_packages","[]")); (0 until a.length()).map { val o=a.getJSONObject(it); ChannelPackage(o.getString("id"),o.getString("name"),0) } }.getOrDefault(emptyList())
-    fun cacheProviderPackages(packages: List<ChannelPackage>, complete: Boolean) {
+    @Synchronized fun cacheProviderPackages(packages: List<ChannelPackage>, complete: Boolean, endpoint: String = providerEndpoint()) {
+        if (YacineApi.canonicalEndpoint(endpoint) != providerEndpoint()) return
         val merged=if(complete) packages else (providerPackages()+packages).distinctBy { it.id }
         val editor=prefs.edit().putString("yacine_packages",JSONArray(merged.map { JSONObject().put("id",it.id).put("name",it.name) }).toString())
         if(complete) {

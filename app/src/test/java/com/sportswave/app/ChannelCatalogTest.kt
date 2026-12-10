@@ -27,4 +27,20 @@ class ChannelCatalogTest {
         assertEquals(3,ChannelCatalog.unique(listOf(one,eleven,other)).size)
         assertEquals(listOf(one),ChannelCatalog.alternatives(one,listOf(one,eleven,other)))
     }
+    @Test fun eventRecoveryPrefersTheSameChannelThenPublishedNativeAlternatesInOrder() {
+        val first = channel("1", "Sports 1", "720P")
+        val quality = first.copy(id="2", catalogCategory="1080P")
+        val assigned = Source("assigned", "Second broadcaster", "Football", "https://example.com/live.m3u8")
+        val choices = listOf(first, assigned.copy(id="web", integration="web"), assigned.copy(id="sample", demo=true), assigned, quality)
+        assertEquals(quality, ChannelCatalog.nextAlternative(first, choices, setOf("1"), true))
+        assertEquals(assigned, ChannelCatalog.nextAlternative(quality, choices, setOf("1","2"), true))
+        assertNull(ChannelCatalog.nextAlternative(assigned, choices, setOf("1","2","assigned"), true))
+        assertNull(ChannelCatalog.nextAlternative(quality, choices, setOf("1","2")))
+    }
+
+    @Test fun standaloneChannelRecoveryStaysWithinTheSelectedService() {
+        val first = channel("1", "Sports 1", "720P")
+        val otherService = first.copy(id="2", serviceUrl="https://example.com/api/")
+        assertNull(ChannelCatalog.nextAlternative(first, listOf(otherService), setOf(first.id)))
+    }
 }

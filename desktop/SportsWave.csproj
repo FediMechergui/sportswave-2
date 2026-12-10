@@ -15,6 +15,9 @@
 
 <ItemGroup>
   <EmbeddedResource Include="ui/**/*" />
+  <EmbeddedResource Include="../app/src/main/assets/bein-web-channels.json" LogicalName="SportsWave.ui.bein-web-channels.json" />
+  <EmbeddedResource Include="../app/src/main/assets/provider-player.js" LogicalName="SportsWave.ProviderPlayer.js" />
+  <EmbeddedResource Include="../app/src/main/assets/official-coverage.json" LogicalName="SportsWave.ui.official-coverage.json" />
   <EmbeddedResource Include="HLS-LICENSE" LogicalName="SportsWave.ui.hls-license.txt" />
   <EmbeddedResource Include="WEBVIEW2-LICENSE.txt" LogicalName="SportsWave.ui.webview2-license.txt" />
   <EmbeddedResource Include="WEBVIEW2-NOTICE.txt" LogicalName="SportsWave.ui.webview2-notice.txt" />

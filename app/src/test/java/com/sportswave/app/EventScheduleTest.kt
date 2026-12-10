@@ -12,6 +12,33 @@ class EventScheduleTest {
         assertEquals(AiringPhase.ENDED,EventSchedule.phase(event,Instant.parse(event.endUtc)))
         assertEquals(AiringPhase.ENDED,EventSchedule.phase(event.copy(status="Postponed"),Instant.parse("2026-10-22T19:00:00Z")))
     }
+    @Test fun liveStatusRequiresAFreshProviderObservationAndCanExtendIntoOvertime() {
+        val now = Instant.parse("2026-10-23T00:15:00Z")
+        val overtime = event.copy(endUtc = "", status = "Live · Overtime", statusUpdatedAt = now.minusSeconds(20).toEpochMilli())
+        assertTrue(EventSchedule.confirmedLive(overtime, now))
+        assertEquals(AiringPhase.AIRING, EventSchedule.phase(overtime, now))
+        val stale = overtime.copy(statusUpdatedAt = now.minusSeconds(240).toEpochMilli())
+        assertFalse(EventSchedule.confirmedLive(stale, now))
+        assertEquals(AiringPhase.ENDED, EventSchedule.phase(stale, now))
+        assertFalse(EventSchedule.confirmedLive(overtime.copy(statusUpdatedAt = 0), now))
+        assertFalse(EventSchedule.confirmedLive(overtime.copy(status = "Live broadcast listing"), now))
+        assertTrue(EventSchedule.confirmedLive(overtime.copy(status = "In progress · provider score"), now))
+    }
+
+    @Test fun mergingThreeSourcesKeepsAuthoritativeDataRegardlessOfOrder() {
+        val page = event.copy(listingSource = "VIPRow", status = "Schedule time only")
+        val guide = event.copy(id = "guide", listingSource = "FilGoal", status = "Schedule time only")
+        val live = event.copy(id = "score", listingSource = "ESPN Football", status = "Live · 71'", score = "2 – 1", statusUpdatedAt = 1500)
+        val updated = live.copy(score = "3 – 1", statusUpdatedAt = 2500)
+        for (order in listOf(listOf(page, live, guide, updated), listOf(updated, guide, live, page))) {
+            val merged = EventSchedule.merge(order).single()
+            assertEquals("ESPN Football", merged.statusSource)
+            assertEquals(updated.score, merged.score)
+            assertEquals(updated.status, merged.status)
+            assertEquals(updated.statusUpdatedAt, ScheduleFeeds.eventFromJson(ScheduleFeeds.eventJson(merged)).statusUpdatedAt)
+        }
+    }
+
     @Test fun matchingNeedsBothTeamsAndNearbyTime() {
         val linked=event.copy(id="guide",broadcasts=listOf(Broadcast(provider="beIN",channelName="beIN SPORTS 1")))
         assertEquals(linked.broadcasts,EventSchedule.enrich(event,listOf(linked)).broadcasts)

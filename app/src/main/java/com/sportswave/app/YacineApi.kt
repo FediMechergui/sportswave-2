@@ -74,14 +74,23 @@ object YacineApi {
 
     fun syncCatalog(endpoint: String, onPackage: (ChannelPackage,List<Source>) -> Unit): CatalogSync {
         val pending=java.util.ArrayDeque(packages(endpoint).sortedBy { when { it.name.contains("720P",true) -> 0; it.name.contains("ALKASS",true) -> 1; it.name.contains("SPORT",true) -> 2; else -> 3 } })
+        check(pending.isNotEmpty()) { "The provider returned an empty catalog." }
         val visited=mutableSetOf<String>(); val leaves=mutableListOf<ChannelPackage>(); val failed=mutableListOf<String>()
         while(pending.isNotEmpty()) {
             val category=pending.removeFirst()
             if(!visited.add(category.id)) continue
             check(visited.size<=150) { "The provider catalog exceeds the supported package limit." }
             try {
-                if(category.children>0) packages(endpoint,category.id).forEach { pending.addLast(it.copy(name=category.name+" / "+it.name)) }
-                else { val sources=channels(endpoint,category); onPackage(category,sources); leaves.add(category) }
+                if(category.children>0) {
+                    val children = packages(endpoint,category.id)
+                    check(children.isNotEmpty()) { "The provider returned no subpackages." }
+                    children.forEach { pending.addLast(it.copy(name=category.name+" / "+it.name)) }
+                } else {
+                    val sources = channels(endpoint,category)
+                    check(sources.isNotEmpty()) { "The provider returned no channels." }
+                    onPackage(category,sources)
+                    leaves.add(category)
+                }
             } catch(e: Exception) { if(e is java.util.concurrent.CancellationException) throw e; failed.add(category.name) }
         }
         return CatalogSync(leaves,failed)
@@ -89,10 +98,12 @@ object YacineApi {
 
     fun resolve(source: Source, usePublicAlternatives: Boolean = true, streamIndex: Int = 0): Source {
         require(source.channelId.matches(Regex("[0-9]+"))) { "Invalid Yacine channel ID." }
-        if(usePublicAlternatives) PublicChannelStreams.resolve(source)?.let { return it }
-        runCatching { AlkassApi.resolve(source) }.getOrNull()?.let { return it }
-        val id=if(canonicalEndpoint(source.serviceUrl.ifBlank { DEFAULT_ENDPOINT })==DEFAULT_ENDPOINT) YacineChannelIds.current(source.channelId) else source.channelId
         val endpoint=canonicalEndpoint(source.serviceUrl.ifBlank { DEFAULT_ENDPOINT })
+        if (usePublicAlternatives && endpoint == DEFAULT_ENDPOINT) {
+            PublicChannelStreams.resolve(source)?.let { return it }
+            runCatching { AlkassApi.resolve(source) }.getOrNull()?.let { return it }
+        }
+        val id=if(endpoint==DEFAULT_ENDPOINT) YacineChannelIds.current(source.channelId) else source.channelId
         val data=try { request(endpoint,"channel/$id").getJSONArray("data") } catch(error: ProviderHttpException) {
             if(error.status!=404 || endpoint!=DEFAULT_ENDPOINT || source.catalogCategory.isBlank()) throw error
             val bundled=PublicChannelMetadata.sportsRecords.singleOrNull { it.first==YacineChannelIds.previous(source.channelId) }
@@ -123,11 +134,17 @@ object YacineApi {
     fun parsePlayback(data: JSONArray, source: Source, streamIndex: Int = 0): Source {
         // Modes 1 and 3 are native direct playback in the inspected player.
         val streams=(0 until minOf(data.length(),8)).map { data.getJSONObject(it) }
+        var mismatchedChannel: String? = null
         val supported=streams.filter { it.optInt("url_type",1) in listOf(1,3) && it.isNull("drm") && Catalog.validMediaUrl(it.optString("url"),true) }
+            .filter {
+                val mismatch = ProviderFeedIdentity.mismatch(source, it.getString("url"))
+                if (mismatch != null) mismatchedChannel = mismatch
+                mismatch == null
+            }
+        if (supported.isEmpty()) mismatchedChannel?.let { throw ChannelIdentityException(it,source.name) }
         val stream=supported.getOrNull(streamIndex)
             ?: throw IllegalStateException(if(streams.isEmpty()) "This channel has no streams available." else "This channel needs a playback mode that is not supported yet.")
         val url=stream.getString("url")
-        ProviderFeedIdentity.mismatch(source,url)?.let { throw ChannelIdentityException(it,source.name) }
         val headerObject=stream.optJSONObject("headers") ?: JSONObject()
         val headers=headerObject.keys().asSequence().associateWith { headerObject.getString(it) }.toMutableMap()
         stream.optString("referer").takeIf { it.isNotBlank() && it!="null" }?.let { headers["Referer"]=it }
