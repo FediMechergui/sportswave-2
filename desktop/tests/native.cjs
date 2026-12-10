@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
+const { verifyProviderPlayer, verifyViprowPlayer, observeProvider } = require('./provider-player.cjs');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 
@@ -21,19 +22,23 @@ async function waitFor(check, milliseconds, description) {
     throw new Error('Timed out waiting for ' + description);
 }
 
-async function connect() {
+async function targets() {
+    const response = await fetch('http://127.0.0.1:' + port + '/json/list', { signal: AbortSignal.timeout(2000) });
+    return response.json();
+}
+
+async function connect(select = t => t.url.startsWith('https://sportswave.local/'), timeout = 60_000) {
     const target = await waitFor(async () => {
-        try {
-            const response = await fetch('http://127.0.0.1:' + port + '/json/list', { signal: AbortSignal.timeout(1500) });
-            return (await response.json()).find(t => t.url.startsWith('https://sportswave.local/'));
-        } catch { return null; }
-    }, 60_000, 'the packaged app WebView2 tab');
+        try { return (await targets()).find(select); } catch { return null; }
+    }, timeout, 'the selected WebView2 target');
     const ws = new WebSocket(target.webSocketDebuggerUrl);
-    const pending = new Map();
+    const pending = new Map(), handlers = new Map();
     let seq = 0;
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(Error('WebView2 debugger connection failed')); });
     ws.onmessage = e => {
         const message = JSON.parse(e.data);
+        const handler = handlers.get(message.method);
+        if (handler) handler(message.params);
         const request = pending.get(message.id);
         if (!request) return;
         pending.delete(message.id);
@@ -41,12 +46,12 @@ async function connect() {
         if (message.error) request.reject(Error(message.error.message));
         else request.resolve(message.result);
     };
-    function send(method, params = {}) {
+    function send(method, params = {}, sessionId) {
         return new Promise((resolve, reject) => {
             const id = ++seq;
             const timer = setTimeout(() => { pending.delete(id); reject(Error(method + ' timed out')); }, 30_000);
             pending.set(id, { resolve, reject, timer });
-            ws.send(JSON.stringify({ id, method, params }));
+            ws.send(JSON.stringify({ id, method, params, sessionId }));
         });
     }
     async function evaluate(expression) {
@@ -54,10 +59,10 @@ async function connect() {
         if (data.exceptionDetails) throw Error(data.exceptionDetails.exception?.description || data.exceptionDetails.text);
         return data.result.value;
     }
-    return { send, evaluate, close: () => ws.close() };
+    return { send, evaluate, targetId: target.id, on: (method, handler) => handlers.set(method, handler), close: () => ws.close() };
 }
 
-async function testApp(cdp, fixture, seeded) {
+async function testApp(cdp, fixture, seeded, processId) {
     const { evaluate, send } = cdp;
     result.webview = (await send('Browser.getVersion')).product;
     await waitFor(() => evaluate("typeof channels !== 'undefined' && channels.some(c => c.id === 'sample-hls')"), 20_000, 'bundled channel initialization');
@@ -97,9 +102,13 @@ async function testApp(cdp, fixture, seeded) {
         return { id: page.id, name: page.name, provider: page.provider, action: card?.querySelector('button')?.textContent };
     })`);
     assert.ok(result.beinWatchPages.length > 0);
-    assert.ok(result.beinWatchPages.every(page => page.action === 'Open in browser ↗'));
+    assert.ok(result.beinWatchPages.every(page => page.action === 'Watch in app'));
     const unknown = await evaluate("call('openBeinWebChannel', {key:'https://example.invalid/'}).then(() => '', error => error.message)");
     assert.match(unknown, /Unknown beIN watch page/);
+    const overlayTools = { guide: cdp, targets, connect, waitFor, processId };
+    result.providerPlayer = await verifyProviderPlayer(overlayTools);
+    result.viprowSourceSelection = await verifyViprowPlayer(overlayTools, fixture.events[1]);
+    await search('');
     await search(title);
     await clickTab('schedule');
     await evaluate("Array.from(document.querySelectorAll('article.card button')).find(b => b.textContent === 'Watch').click()");
@@ -176,6 +185,7 @@ async function testApp(cdp, fixture, seeded) {
         } catch (err) {
             result.upstreamPlayback.push({ ...source, error: err.message, state: await readVideo() });
         } finally {
+            await evaluate("call('closeWebPlayer')").catch(() => {});
             await evaluate("if ($('player').open) $('close').click()");
             await waitFor(() => evaluate('playback === null'), 5000, 'upstream player cleanup');
         }
@@ -194,6 +204,8 @@ async function testApp(cdp, fixture, seeded) {
                 example: example ? { title: [example.home, example.away].filter(Boolean).join(' v '), path: example.page } : null };
         })()`);
         if (result.guide.example) {
+            result.viprowPlayer = await observeProvider(overlayTools,
+                "Array.from(document.querySelectorAll('article.card .actions button')).find(b => /VIPRow/.test(b.textContent))");
             const url = 'https://www.viprow.lc' + result.guide.example.path;
             const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
             result.guide.example.httpStatus = response.status;
@@ -212,7 +224,8 @@ async function main() {
         sources: [{ id: fixtureId, name: title, sport: 'Other', mime: 'application/x-mpegURL',
             url: 'https://sportswave.local/' + fixtureId + '/fixture.m3u8' }],
         events: [{ id: fixtureId, sourceId: fixtureId, sport: 'Other', home: title, away: 'Fixture', live: true,
-            startUtc: new Date().toISOString() }]
+            startUtc: new Date().toISOString() }, { id: fixtureId + '-options', sport: 'Basketball', home: 'Provider option fixture',
+            page: '/australia-nbl/illawarra-hawks-vs-tasmania-jackjumpers-online-stream', startUtc: new Date().toISOString() }]
     };
     let app, cdp, seeded = false;
     try {
@@ -232,7 +245,7 @@ async function main() {
         }
         cdp = await connect();
         result.seededNativeCatalog = seeded;
-        await testApp(cdp, fixture, seeded);
+        await testApp(cdp, fixture, seeded, app?.pid);
     } finally {
         cdp?.close();
         app?.kill();

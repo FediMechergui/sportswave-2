@@ -5,6 +5,7 @@ on:
       - 'desktop/**'
       - 'app/src/main/assets/official-coverage.json'
       - 'app/src/main/assets/bein-web-channels.json'
+      - 'app/src/main/assets/provider-player.js'
       - '.github/workflows/windows-playback.yml'
   workflow_dispatch:
 

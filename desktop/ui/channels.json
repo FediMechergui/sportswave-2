@@ -72,7 +72,10 @@
     "provider": "beIN US",
     "channelId": "bein-xtra-us",
     "catalogCategory": "Continuous sports channels",
-    "broadcasterPage": true
+    "broadcasterPage": true,
+    "continuous": true,
+    "url": "https://bein-xtra-bein.amagi.tv/playlist.m3u8",
+    "mime": "application/x-mpegURL"
   },
   {
     "id": "redbull-live",

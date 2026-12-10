@@ -9,6 +9,8 @@ namespace SportsWave;
 
 public class MainWindow : Form
 {
+    ProviderPlayer? player;
+    (FormBorderStyle Style, FormWindowState State)? beforePlayerFullscreen;
     readonly WebView2 browser = new() { Dock = DockStyle.Fill };
     readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SportsWave", "Desktop");
     static readonly HttpClient http = new(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, MaxConnectionsPerServer = 8 }) { Timeout = TimeSpan.FromSeconds(20) };
@@ -48,10 +50,11 @@ public class MainWindow : Form
                 object? result = action switch {
                     "schedule" => await Schedule(m.GetProperty("date").GetString()!),
                     "viprowListings" => await ViprowListings(m.GetProperty("path").GetString()!),
-                    "openBeinWebChannel" => OpenBeinWebChannel(m.GetProperty("key").GetString()!),
-                    "openBeinXtra" => OpenBrowser("https://www.beinsportsxtra.com/beinsportsxtra"),
+                    "openBeinWebChannel" => await OpenPlayer(ProviderWatch.Bein(m.GetProperty("key").GetString()!)),
+                    "openBeinXtra" => await OpenPlayer(ProviderWatch.Xtra()),
+                    "closeWebPlayer" => ClosePlayer(),
                     "openOfficialCoverage" => OpenBrowser(OfficialCoverage.UrlFor(m.GetProperty("key").GetString()!)),
-                    "openViprowEvent" => OpenViprowEvent(m.GetProperty("path").GetString()!),
+                    "openViprowEvent" => await OpenPlayer(ProviderWatch.Viprow(m.GetProperty("path").GetString()!)),
                     "load" => File.Exists(Path.Combine(data, "catalog.json")) ? JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(Path.Combine(data, "catalog.json"))) : null,
                     "import" => Import(),
                     _ => throw new InvalidOperationException("Unknown command")
@@ -94,24 +97,51 @@ public class MainWindow : Form
         return viprow.GetStringAsync("https://www.viprow.lc" + path);
     }
 
-    static object? OpenViprowEvent(string path)
+    async Task<object?> OpenPlayer(ProviderWatch watch)
     {
-        if (!Regex.IsMatch(path, @"\A/[a-z0-9-]{1,100}/[a-z0-9-]{1,300}-online-stream\z"))
-            throw new ArgumentException("Invalid VIPRow event link.");
-        return OpenBrowser("https://www.viprow.lc" + path);
+        // The guide stays loaded underneath. Provider content gets a separate controller,
+        // profile and WebView with no native message bridge or sportswave.local mapping.
+        ClosePlayer();
+        var view = new ProviderPlayer(watch, () => ClosePlayer(), PlayerFullscreen);
+        player = view;
+        Controls.Add(view);
+        view.BringToFront();
+        browser.Visible = false;
+        try {
+            await view.Start(browser.CoreWebView2.Environment);
+        } catch when (view.IsDisposed) {
+            // The viewer closed or switched the channel during WebView2 initialization.
+        } catch {
+            if (ReferenceEquals(player, view)) ClosePlayer();
+            throw;
+        }
+        return null;
     }
 
-    static object? OpenBeinWebChannel(string key)
+    object? ClosePlayer()
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SportsWave.ui.bein-web-channels.json")!;
-        using var pages = JsonDocument.Parse(stream);
-        foreach (var page in pages.RootElement.EnumerateArray()) {
-            if (page.GetProperty("id").GetString() != key) continue;
-            var url = page.GetProperty("url").GetString();
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0)
-                return OpenBrowser(uri.AbsoluteUri);
+        if (player == null) return null;
+        var view = player;
+        player = null;
+        PlayerFullscreen(false);
+        Controls.Remove(view);
+        view.Dispose();
+        browser.Visible = true;
+        browser.Focus();
+        return null;
+    }
+
+    void PlayerFullscreen(bool value)
+    {
+        if (value && beforePlayerFullscreen == null) {
+            beforePlayerFullscreen = (FormBorderStyle, WindowState);
+            FormBorderStyle = FormBorderStyle.None;
+            WindowState = FormWindowState.Maximized;
+        } else if (!value && beforePlayerFullscreen is { } saved) {
+            FormBorderStyle = saved.Style;
+            WindowState = saved.State;
+            beforePlayerFullscreen = null;
         }
-        throw new ArgumentException("Unknown beIN watch page.");
     }
 
     static object? OpenBrowser(string url)

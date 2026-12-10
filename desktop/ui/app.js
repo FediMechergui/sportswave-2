@@ -4,7 +4,7 @@ const pending = new Map();
 let seq = 0, tab = 'schedule', events = [], channels = [], imported = [], bundled = [];
 let coverageRules = [];
 const beinWatchPages = new Map();
-const beinGroup = 'beIN channel watch pages';
+const beinGroup = 'beIN sports channels';
 let generation = 0, loadingDay = '', eventsDay = '', scheduleNote = '', vipNote = '', vipBusy = false;
 const vipSections = new Map(), failedSections = new Set();
 let vipLive = [], vipPaths = [], lastSections = 0;
@@ -132,10 +132,10 @@ function isBroadcasterPage(channel) {
 }
 function channelAction(channel, showProvider = false) {
     if (beinWatchPages.get(channel.id) === channel) {
-        const label = showProvider ? 'Open ' + channel.name + ' on ' + channel.provider : 'Open in browser';
-        return button(label + ' ↗', () => openExternal('openBeinWebChannel', { key: channel.id }));
+        const label = showProvider ? 'Watch ' + channel.name + ' on ' + channel.provider : 'Watch in app';
+        return button(label, () => openExternal('openBeinWebChannel', { key: channel.id }));
     }
-    if (isBroadcasterPage(channel)) return button('Open broadcaster ↗', () => openExternal('openBeinXtra'));
+    if (isBroadcasterPage(channel)) return button('Watch in app', () => play(channel));
     return null;
 }
 function button(text, action) {
@@ -219,8 +219,8 @@ function render() {
             actions.append(...browserActions);
             const pages = e.pages || (e.page ? [e.page] : []);
             pages.forEach((path, index) => {
-                const label = pages.length > 1 ? 'VIPRow option ' + (index + 1) : 'Open VIPRow event';
-                actions.append(button(label + ' ↗', () => openExternal('openViprowEvent', { path })));
+                const label = pages.length > 1 ? 'VIPRow option ' + (index + 1) : 'Watch VIPRow event';
+                actions.append(button(label, () => openExternal('openViprowEvent', { path })));
             });
             if (!linked.length && !e.page && !official.length) actions.append(el('span', 'badge', 'No linked broadcast'));
             row.append(time, body, actions); root.append(row);
@@ -253,6 +253,7 @@ function connectPlayer() {
     const token = attempt, v = $('video'), c = playback.choices[playback.index];
     let failed = false, needsGesture = false, started = false, lastTime = 0, lastAdvance = Date.now(), stableSince = 0;
     $('playing').textContent = c.name;
+    $('officialplayer').hidden = !isBroadcasterPage(c);
     $('playerstatus').textContent = playback.retried ? 'Reconnecting to ' + c.name + '…' : 'Connecting to ' + c.name + '…';
     function fail(reason) {
         if (failed || attempt !== token) return;
@@ -264,6 +265,8 @@ function connectPlayer() {
             reconnect = setTimeout(connectPlayer, 1200);
         } else if (playback.index + 1 < playback.choices.length) {
             ++playback.index; playback.retried = false; connectPlayer();
+        } else if (isBroadcasterPage(c)) {
+            openOfficialPlayer();
         } else {
             $('playerstatus').textContent = 'Stream unavailable (' + reason + '). Retry playback to reconnect.';
         }
@@ -291,7 +294,9 @@ function connectPlayer() {
     v.onerror = () => { if (v.error) fail('media error'); };
     v.onended = () => { if (c.continuous) fail('channel ended'); };
     if (!/^https:\/\//i.test(c.url || '')) { fail('unsupported media URL'); return; }
-    if ((/m3u8/i.test(c.url) || /mpegurl/i.test(c.mime || '')) && Hls.isSupported()) {
+    // XTRA's CDN serves a normal media element directly. Its manifest does not allow
+    // cross-origin JavaScript fetches, so leave crossorigin unset and use the native player.
+    if (!isBroadcasterPage(c) && (/m3u8/i.test(c.url) || /mpegurl/i.test(c.mime || '')) && Hls.isSupported()) {
         hls = new Hls();
         hls.on(Hls.Events.MANIFEST_PARSED, start);
         hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) fail(data.details); });
@@ -305,6 +310,11 @@ function connectPlayer() {
 }
 
 $('video').ondblclick = () => document.fullscreenElement ? document.exitFullscreen() : $('video').requestFullscreen();
+function openOfficialPlayer() {
+    $('player').close();
+    return openExternal('openBeinXtra');
+}
+$('officialplayer').onclick = openOfficialPlayer;
 $('close').onclick = () => $('player').close();
 $('player').onclose = () => { detachPlayer(); playback = null; };
 $('retry').onclick = () => { if (playback) play(playback.choices[0], playback.choices.slice(1)); };

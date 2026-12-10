@@ -69,7 +69,7 @@ const webChannels = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../ap
         await page.goto('https://sportswave.local/');
         await page.waitForFunction(() => !loadingDay && !vipBusy && channels.length && events.length);
         await page.getByText('Alpha', { exact: true }).waitFor();
-        await page.getByRole('button', { name: 'Open VIPRow event' }).click();
+        await page.getByRole('button', { name: 'Watch VIPRow event' }).click();
         assert.deepEqual(await page.evaluate(() => window.openedEvents), ['/nba/beta-vs-alpha-online-stream']);
         const routing = await page.evaluate(() => {
             const route = broadcasts => linkedChannels({ sourceIds: ['redbull-live'], broadcasts }, channels, beinWatchPages).map(c => c.name);
@@ -107,7 +107,7 @@ const webChannels = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../ap
         for (const channel of webChannels) {
             const row = page.locator('article.card').filter({ has: page.getByText(channel.label, { exact: true }) })
                 .filter({ has: page.getByText('Multi-sport · ' + channel.provider, { exact: true }) });
-            await row.getByRole('button', { name: 'Open in browser' }).click();
+            await row.getByRole('button', { name: 'Watch in app' }).click();
             const message = await page.evaluate(() => window.openedChannelPage);
             assert.equal(message.key, channel.id);
             assert.deepEqual(Object.keys(message).sort(), ['action', 'id', 'key']);
