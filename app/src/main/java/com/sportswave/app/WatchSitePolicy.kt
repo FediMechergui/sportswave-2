@@ -70,7 +70,7 @@ class WatchSitePolicy private constructor(
             val origin = header("Origin")
             val referer = header("Referer")
             val site = header("Sec-Fetch-Site")
-            if (origin != null && origin != playerOrigin || site != null && site != "same-origin") return false
+            if ((origin != null && origin != playerOrigin) || (site != null && site != "same-origin")) return false
             if (referer != null && referer != playerOrigin + freePlayer && referer != "$playerOrigin/") return false
             val sameOrigin = origin == playerOrigin || referer == playerOrigin + freePlayer || site == "same-origin"
             val dataRequest = if (destination != null) destination == "empty" else {

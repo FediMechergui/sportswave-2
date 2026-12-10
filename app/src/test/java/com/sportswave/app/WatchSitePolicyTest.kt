@@ -45,6 +45,7 @@ class WatchSitePolicyTest {
             "Sec-Fetch-Dest" to "empty", "Sec-Fetch-Site" to "same-origin")
         assertTrue(p.allowsRequest(api, "POST", false, headers))
         assertTrue(p.allowsRequest(api, "POST", false, mapOf("Referer" to "https://wideiptv.top/player/beINAR", "Accept" to "*/*")))
+        assertFalse(p.allowsRequest(api, "POST", false, mapOf("Referer" to "https://wideiptv.top/player/beINAR", "Accept" to "text/html,*/*")))
         assertFalse(p.allowsRequest(api, "POST", false, mapOf("Accept" to "*/*")))
         assertFalse(p.allowsRequest(api, "POST", true, headers))
         assertFalse(p.allowsRequest(api, "POST", false, headers + ("Sec-Fetch-Dest" to "iframe")))
