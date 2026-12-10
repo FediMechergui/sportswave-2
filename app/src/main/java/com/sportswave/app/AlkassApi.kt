@@ -25,6 +25,6 @@ object AlkassApi {
         if(channel.optBoolean("is_locked") || channel.optInt("is_premium")>0) return null
         val url=channel.optString("body")
         if(!Catalog.validUrl(url)) return null
-        return source.copy(url=url,mime="application/x-mpegURL",headers=emptyMap(),userAgent="SportsWave/1.0",allowHttp=false,licenseUrl="",licenseHeaders=emptyMap(),sessionSnapshot=false)
+        return source.copy(url=url,mime="application/x-mpegURL",headers=emptyMap(),userAgent="SportsWave/1.0",allowHttp=false,licenseUrl="",licenseHeaders=emptyMap(),sessionSnapshot=false,broadcasterFeed=true)
     }
 }

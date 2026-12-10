@@ -59,9 +59,11 @@ class PlayerActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor=dark; window.navigationBarColor=dark
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        original=Store(this).all().firstOrNull { it.id==(savedInstanceState?.getString("selectedSource") ?: intent.getStringExtra("sourceId")) }
-        val ids=intent.getStringArrayExtra("alternatives")?.toSet() ?: emptySet()
-        alternatives=Store(this).all().filter { it.id in ids }
+        val sources = Store(this).all().associateBy { it.id }
+        original = sources[savedInstanceState?.getString("selectedSource") ?: intent.getStringExtra("sourceId")]
+        val ids = intent.getStringArrayExtra("alternatives").orEmpty()
+        alternatives = (listOfNotNull(original) + ids.mapNotNull { sources[it] })
+            .filter { it.integration != "web" }.distinctBy { it.id }
         position=savedInstanceState?.getLong("position") ?: 0L
         shouldPlay=savedInstanceState?.getBoolean("play") ?: true
         fullscreen=savedInstanceState?.getBoolean("fullscreen") ?: (resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE)
@@ -159,6 +161,38 @@ class PlayerActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus:Boolean) { super.onWindowFocusChanged(hasFocus); if(hasFocus && ::container.isInitialized) applySystemBars() }
     override fun onConfigurationChanged(newConfig:Configuration) { super.onConfigurationChanged(newConfig); fullscreen=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE; render() }
     override fun onStart() { super.onStart(); stopped=false; if(player==null) load() }
+    private fun reconnect(message: String, delay: Long = 0, next: Source? = null) {
+        val request = generation
+        status.text = message
+        feedbackView?.visibility = View.VISIBLE
+        recoveryHandler.postDelayed({
+            if (!isDestroyed && !isFinishing && !stopped && request == generation) {
+                position = 0
+                if (next != null) {
+                    original = next
+                    automaticRenewals = 0
+                    streamChoice = 0
+                    render()
+                }
+                load()
+            }
+        }, delay)
+    }
+
+    private fun sourceFailed(message: String) {
+        val listing = original ?: return
+        Store(this).recordPlayback(listing, false)
+        val eventPlayback = !intent.getStringExtra("eventTitle").isNullOrBlank()
+        val next = ChannelCatalog.nextAlternative(listing, alternatives, attemptedSources, eventPlayback)
+        if (next != null) {
+            reconnect("Trying ${next.name}…", next = next)
+        } else {
+            status.text = message
+            retry.visibility = View.VISIBLE
+            feedbackView?.visibility = View.VISIBLE
+        }
+    }
+
     private fun load() {
         cancelBufferingTimeout()
         val source=original
@@ -167,28 +201,20 @@ class PlayerActivity : Activity() {
         generation++
         val request=generation
         playerView.player=null
-        player?.release(); player=null
+        val previous = player
+        player = null
+        previous?.release()
         retry.visibility=View.GONE
         feedbackView?.visibility=View.VISIBLE
         status.text=if(source.resolverUrl.isNotBlank() || source.integration=="yacine") "Requesting a fresh playback session…" else "Connecting to your source…"
         val usePublic=source.id !in providerFallbacks
+        val choice=streamChoice
         executor.execute {
-            val result=runCatching { PlaybackResolver.resolve(source,usePublic,streamChoice) }
+            val result=runCatching { PlaybackResolver.resolve(source,usePublic,choice) }
             runOnUiThread {
                 if(isDestroyed || isFinishing || stopped || request!=generation) return@runOnUiThread
                 result.onSuccess { prepare(it) }.onFailure {
-                    Store(this).recordPlayback(source,false)
-                    if(it is ChannelIdentityException) {
-                        status.text=it.message
-                        retry.visibility=View.VISIBLE
-                        feedbackView?.visibility=View.VISIBLE
-                        return@onFailure
-                    }
-                    val next=source.takeIf { it.integration=="yacine" }?.let { ChannelCatalog.nextAlternative(it,alternatives,attemptedSources) }
-                    if(next!=null) { original=next; streamChoice=0; position=0; render(); load(); return@onFailure }
-                    status.text="Couldn't resolve playback. Check your provider or connection."
-                    retry.visibility=View.VISIBLE
-                    feedbackView?.visibility=View.VISIBLE
+                    sourceFailed(if (it is ChannelIdentityException) it.message.orEmpty() else "Couldn't resolve playback. Check your provider or connection.")
                 }
             }
         }
@@ -203,6 +229,20 @@ class PlayerActivity : Activity() {
             instance.setHandleAudioBecomingNoisy(true)
             instance.addListener(object:Player.Listener {
                 private var failureHandled=false
+                private var playingSince: Long? = null
+                private var hadLiveTimeline = false
+                private val continuousChannel = Catalog.continuousSports.any { it.id == source.id }
+
+                private fun finishPlayingInterval() {
+                    val started = playingSince ?: return
+                    playingSince = null
+                    // A new outage after sustained playback gets a fresh recovery budget.
+                    if (android.os.SystemClock.elapsedRealtime() - started >= 60_000) {
+                        automaticRenewals = 0
+                        attemptedSources.retainAll(setOf(source.id))
+                        providerFallbacks.retainAll(setOf(source.id))
+                    }
+                }
                 private fun watchBuffering() {
                     cancelBufferingTimeout()
                     if(player!==instance || stopped || failureHandled || !instance.playWhenReady || instance.playbackState!=Player.STATE_BUFFERING) return
@@ -217,51 +257,52 @@ class PlayerActivity : Activity() {
                     recoveryHandler.postDelayed(timeout,30_000)
                 }
                 override fun onRenderedFirstFrame() { if(player===instance && !stopped) original?.let { Store(this@PlayerActivity).recordPlayback(it,true) } }
-                override fun onPlaybackStateChanged(playbackState:Int) { watchBuffering(); updateStatus() }
+                override fun onPlaybackStateChanged(playbackState:Int) {
+                    if (player !== instance || stopped || failureHandled) return
+                    hadLiveTimeline = hadLiveTimeline || instance.isCurrentMediaItemLive
+                    watchBuffering()
+                    if (playbackState == Player.STATE_ENDED && continuousChannel && hadLiveTimeline && instance.playWhenReady) {
+                        finishPlayingInterval()
+                        failureHandled = true
+                        if (automaticRenewals < 2) {
+                            automaticRenewals++
+                            reconnect("Reconnecting to the live channel…", ProviderRecovery.delayMs(automaticRenewals))
+                        } else {
+                            sourceFailed("The live feed has ended. Retry to check for a new broadcast.")
+                        }
+                    } else updateStatus()
+                }
                 override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { watchBuffering() }
-                override fun onIsPlayingChanged(isPlaying:Boolean) { updateStatus() }
+                override fun onIsPlayingChanged(isPlaying:Boolean) {
+                    if (player !== instance || stopped || failureHandled) return
+                    if (isPlaying) playingSince = android.os.SystemClock.elapsedRealtime() else finishPlayingInterval()
+                    updateStatus()
+                }
                 override fun onPlayerError(error:PlaybackException) {
                     if(player!==instance || stopped || failureHandled) return
+                    finishPlayingInterval()
                     failureHandled=true
                     cancelBufferingTimeout()
-                    val listing=original
-                    if(listing!=null && ProviderRecovery.shouldTryOriginalProvider(listing,source.url,providerFallbacks)) {
-                        providerFallbacks.add(listing.id)
-                        val failedGeneration=generation
-                        status.text="Trying the provider feed for this channel…"
-                        playerView.post { if(!isDestroyed && !isFinishing && !stopped && generation==failedGeneration) { position=0; load() } }
+                    if(ProviderRecovery.shouldTryOriginalProvider(source,providerFallbacks)) {
+                        providerFallbacks.add(source.id)
+                        reconnect("Trying the provider feed for this channel…")
                         return
                     }
                     if(source.integration=="yacine" && source.playbackIndex+1<source.playbackCount) {
                         streamChoice=source.playbackIndex+1
                         automaticRenewals=0
-                        val failedGeneration=generation
-                        status.text="Trying the next feed for this channel…"
-                        playerView.post { if(!isDestroyed && !isFinishing && !stopped && generation==failedGeneration) { position=0; load() } }
+                        reconnect("Trying the next feed for this channel…")
                         return
                     }
                     val failedResponse=generateSequence(error as Throwable?) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                     val networkUnavailable=error.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
-                    if(original?.integration=="yacine" && ProviderRecovery.shouldRetry(failedResponse?.responseCode,error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,automaticRenewals,networkUnavailable)) {
-                        automaticRenewals++; position=0
-                        val failedGeneration=generation
-                        status.text="Refreshing the channel session…"
-                        playerView.postDelayed({ if(!isDestroyed && !isFinishing && !stopped && generation==failedGeneration) load() },ProviderRecovery.delayMs(automaticRenewals))
+                    val renewable = source.integration == "yacine" || source.resolverUrl.isNotBlank() || continuousChannel
+                    if(renewable && ProviderRecovery.shouldRetry(failedResponse?.responseCode,error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,automaticRenewals,networkUnavailable)) {
+                        automaticRenewals++
+                        reconnect("Reconnecting to the channel…", ProviderRecovery.delayMs(automaticRenewals))
                         return
                     }
-                    val unavailable=networkUnavailable || failedResponse?.responseCode in listOf(401,403,404,410,502,503)
-                    val next=original?.takeIf { it.integration=="yacine" && unavailable }?.let { ChannelCatalog.nextAlternative(it,alternatives,attemptedSources) }
-                    if(next!=null) {
-                        val failedGeneration=generation
-                        status.text="Trying another quality for this channel…"
-                        playerView.post { if(!isDestroyed && !isFinishing && !stopped && generation==failedGeneration) { original=next; streamChoice=0; position=0; render(); load() } }
-                        return
-                    }
-                    val response=generateSequence(error as Throwable?) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                    original?.let { Store(this@PlayerActivity).recordPlayback(it,false) }
-                    status.text=if(original?.integration=="yacine" && response?.responseCode==503 && response.responseBody.toString(Charsets.UTF_8).trim()=="No URLs available") "The provider has no feed available for this channel. Try again later." else "Playback unavailable (${response?.responseCode?.let { "HTTP $it" } ?: error.errorCodeName}). Retry or check your provider."
-                    retry.visibility=View.VISIBLE
-                    feedbackView?.visibility=View.VISIBLE
+                    sourceFailed(if(source.integration=="yacine" && failedResponse?.responseCode==503 && failedResponse.responseBody.toString(Charsets.UTF_8).trim()=="No URLs available") "The provider has no feed available for this channel. Try again later." else "Playback unavailable (${failedResponse?.responseCode?.let { "HTTP $it" } ?: error.errorCodeName}). Retry or check your provider.")
                 }
             })
             val item=MediaItem.Builder().setUri(source.url)
@@ -271,7 +312,12 @@ class PlayerActivity : Activity() {
             instance.setMediaItem(item.build())
             if(position>0) instance.seekTo(position)
             instance.prepare(); instance.playWhenReady=shouldPlay
-        } catch(e:Exception) { player?.release(); player=null; status.text="Couldn't initialize this stream. Check its format and provider settings."; feedbackView?.visibility=View.VISIBLE; retry.visibility=View.VISIBLE }
+        } catch(e:Exception) {
+            playerView.player=null
+            player?.release()
+            player=null
+            sourceFailed("Couldn't initialize this stream. Check its format and provider settings.")
+        }
     }
     private fun updateStatus() {
         if(!::status.isInitialized) return

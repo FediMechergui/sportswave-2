@@ -11,6 +11,8 @@ class WebProvidersTest {
     }
     @Test fun separatesTopLevelNavigationFramesAndMediaResources() {
         assertTrue(WebProviders.allowsPlayerNavigation(entry,"https://thedaddy.pk/stream/stream-99.php",false))
+        assertTrue(WebProviders.allowsPlayerNavigation(entry,"https://thedaddy.li/stream/stream-318.php",false))
+        assertFalse(WebProviders.allowsPlayerNavigation(entry,"https://thedaddy.li/stream/stream-318.php",true))
         assertFalse(WebProviders.allowsPlayerNavigation(entry,"https://thedaddy.pk/stream/stream-99.php",true))
         assertTrue(WebProviders.allowsPlayerResource(entry,"https://edge.wedd48c.top/segment.ts"))
         assertFalse(WebProviders.allowsPlayerNavigation(entry,"https://edge.wedd48c.top/segment.ts",false))

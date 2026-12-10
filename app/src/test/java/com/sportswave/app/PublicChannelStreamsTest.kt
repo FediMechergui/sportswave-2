@@ -45,7 +45,7 @@ class PublicChannelStreamsTest {
         for(channel in sports) {
             assertEquals("yacine",channel.integration)
             assertEquals(channel.url,PublicChannelStreams.resolve(channel)!!.url)
-            assertTrue(ProviderRecovery.shouldTryOriginalProvider(channel,channel.url,emptySet()))
+            assertTrue(ProviderRecovery.shouldTryOriginalProvider(PublicChannelStreams.resolve(channel)!!,emptySet()))
             assertTrue(Catalog.channels.any { it.id==channel.id })
             assertTrue(Catalog.validUrl(channel.url))
             val providerSource=source.copy(channelId=channel.channelId)

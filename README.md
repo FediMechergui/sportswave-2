@@ -12,6 +12,14 @@ The subsequent [VIPRow investigation](docs/VIPROW-INVESTIGATION-2026-10-28.md) d
 
 The [broader provider investigation](docs/OTHER-PROVIDERS-2026-10-28.md) checks all 93 directory entries, the other catalogue adapters and player families, and additional beIN/SNRT/StreamCenter candidates. It distinguishes page availability, actual video, channel identity and current-event coverage.
 
+## Live guide and continuous channels
+
+On Android, open **Live → All sports** for current matches across the scoreboards and provider schedules. **Confirmed live** requires a recent score-provider update. **Scheduled now** shows events inside their broadcast window. Open **Schedule** for other dates, start times, finals and published viewing options. On Windows, choose **Schedule** or **Live scores** and select a sport to filter the guide.
+
+When multiple providers list the same contest, its card brings together their scores and viewing options. A VIPRow event-page action opens the published fixture in the system browser. Video availability depends on the provider and the viewer's region.
+
+Open **Channels** for Bahrain Sports 1 and 2, Kuwait Sport and Kuwait Sport 2, Jordan Sports, Oman Sport, beIN SPORTS XTRA (US) and Red Bull TV (Europe/MENA). On 10 December 2026, a media check fetched the HLS stream and decoded a video frame from each of the eight channels. Seven also played in the desktop Chromium player. Windows opens the broadcaster's page for beIN SPORTS XTRA because its media server restricts web playback from other origins. During the same check, VIPRow listed twelve servers for the Mauritius Open, and the two sampled web players both displayed a protected-content error.
+
 ## Build
 
 Open the repository in Android Studio, set the SDK directory in ignored `local.properties`, and run:
@@ -86,7 +94,7 @@ Events may also include `broadcasts`, an ordered array of references using `prov
 
 The importer validates every broadcast reference before saving the catalog and calendar together. Matching uses exact source IDs first, then channel IDs scoped by provider, or exact normalized names/aliases. Quality suffixes are ignored, but channel numbers are preserved: channel 1 never matches channel 11. It never guesses a channel from a sport or competition. A source's `sport: "Multi-sport"` keeps it visible across sport filters.
 
-Tapping a mapped event during its published broadcast window opens its assigned channel inside SportsWave and requests a fresh playback session. Upcoming and ended events open details instead. This works for team matches, individual sports, races, and sessions. Long-press an event for details and other broadcasts. The player offers **Choose another broadcast** when alternatives exist; quality variants stay within the assigned channels. Provider outages can still prevent playback.
+Tapping a mapped event during its published broadcast window opens its assigned channel inside SportsWave and requests a fresh playback session. Upcoming and ended events open details instead. This works for team matches, individual sports, races, and sessions. Long-press an event for details and other broadcasts. If a native feed fails, the player tries the channel’s alternate feeds and qualities, then other native broadcasts assigned to that match. **Choose another broadcast** also lets you switch manually. Opening a channel directly keeps recovery within that channel. Provider outages can still interrupt playback.
 
 Public scoreboards inherit a published broadcast only when both participant identities, sport, and start time match a calendar entry. No channel is guessed from competition or sport. Saved events retain their schedule and broadcast references when changing dates. Fullscreen fills the landscape window, hides system bars, and retains the existing player and playback position; Back first returns to portrait playback.
 
@@ -107,7 +115,7 @@ Configure a source with your provider's HTTPS `resolverUrl`. SportsWave performs
 }
 ```
 
-`url` is required. Supply stream-specific headers, not credentials intended only for the resolver. The response remains in memory. Playback headers and license headers are configured separately. The client does not log full stream URLs. Retry fetches the current session. The native Yacine integration also attempts one recovery on an expired authorization response, HTTP 503, or a lost live window; generic resolvers require manual Retry. Headers applied to media requests must be scoped appropriately by the provider, particularly if its delivery redirects across hosts.
+`url` is required. Supply stream-specific headers, not credentials intended only for the resolver. The response remains in memory. Playback headers and license headers are configured separately. The client does not log full stream URLs. Retry fetches the current session. For a failed broadcaster feed, the native Yacine integration can request the original provider’s stream. Yacine sessions, HTTPS resolvers and bundled continuous sports channels retry up to twice on supported network or HTTP errors or a lost live window. A continuous 30-second buffering stall also starts recovery. Headers applied to media requests must be scoped appropriately by the provider, particularly if its delivery redirects across hosts.
 
 The Yacine integration reads the provider's encoded responses using a small Kotlin implementation of the inspected response transformation. It calls the channel endpoint for the current playback record and forwards its media URL, user agent, and headers to Media3. It does not bundle the original app, native libraries, captured sessions, or media delivery URLs. This is an unofficial integration and depends on provider availability. The beIN website remains a guide reference, not a streaming API.
 

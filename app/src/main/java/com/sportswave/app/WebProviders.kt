@@ -13,7 +13,7 @@ object WebProviders {
     private val common=setOf("cdn.jsdelivr.net","ssl.p.jwpcdn.com","cdn.jwplayer.com","entitlements.jwplayer.com","code.jquery.com","cdnjs.cloudflare.com")
     val rules=listOf(
         WebProviderRule("todaystreams",setOf("todaystreams.cc"),listOf("/play/"),common+"todaystreams.cc",setOf("daddy","dembed","wikisport","xstream","embedsports")),
-        WebProviderRule("daddy",setOf("thedaddy.pk","dlive.sx"),listOf("/watch.php","/stream/"),common+setOf("thedaddy.pk","dlive.sx"),setOf("dembed","wikisport","xstream","embedsports")),
+        WebProviderRule("daddy",setOf("thedaddy.pk","thedaddy.li","dlive.sx"),listOf("/watch.php","/stream/"),common+setOf("thedaddy.pk","thedaddy.li","dlive.sx"),setOf("dembed","wikisport","xstream","embedsports")),
         WebProviderRule("dembed",setOf("dembed.st"),listOf("/premiumtv/"),common+setOf("dembed.st","edge.wedd48c.top","edge.cowedd4855ws.sbs","p16-common-sign.tiktokcdn-us.com","p19-common-sign.tiktokcdn-us.com")),
         WebProviderRule("snrt",setOf("snrt.player.easybroadcast.io"),listOf("/events/"),setOf("snrt.player.easybroadcast.io","token.easybroadcast.io","libs.easybroadcast.io","cdn.live.easybroadcast.io","cdn.jsdelivr.net","fonts.googleapis.com","fonts.gstatic.com","imasdk.googleapis.com")),
         WebProviderRule("alba",setOf("pl.matchlivehd.com"),listOf("/albaplayer/"),common+setOf("pl.matchlivehd.com","pull.gosh6.app","www.gstatic.com"),setOf("snrt")),
@@ -32,6 +32,7 @@ object WebProviders {
         val u=uri(page.url) ?: return false
         return when(page.provider) {
             "direct" -> playerRule(page.url)!=null
+            ViprowGuide.eventProvider -> ViprowGuide.validEventUrl(page.url)
             "viprow" -> u.host=="viprow.im" && Regex("^/sports/[a-z-]+/$").matches(u.path) && page.eventId.matches(Regex("[0-9]{1,20}"))
             "livekora" -> u.host in setOf("pl.koralive1.cc","pl.matchlivehd.com") && Regex("^/[a-zA-Z0-9_-]+/$").matches(u.path)
             "yalla" -> u.host=="yallashootkoora.online" && u.path.startsWith("/ar/match/")
@@ -43,7 +44,9 @@ object WebProviders {
     fun metadataUrl(page: WatchPage,url: String): Boolean {
         val u=uri(url) ?: return false
         return when(page.provider) {
-            "viprow" -> u.host=="viprow.im" && (url==page.url || (viprowEvent(url) && u.path.endsWith("/${page.eventId}/")))
+            "viprow" -> u.host=="viprow.im" && (url==page.url || (viprowEvent(url) &&
+                u.rawPath.startsWith(URI(page.url).rawPath) && u.rawPath.endsWith("/${page.eventId}/") &&
+                u.rawQuery==null && u.rawFragment==null))
             "livekora" -> u.host in setOf("pl.koralive1.cc","pl.matchlivehd.com")
             "yalla" -> u.host=="yallashootkoora.online"
             else -> false

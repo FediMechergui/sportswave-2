@@ -3,8 +3,10 @@ package com.sportswave.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -17,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -30,6 +33,7 @@ class WebPlaybackActivity: Activity() {
     private lateinit var surface: FrameLayout
     private lateinit var status: TextView
     private lateinit var loading: ProgressBar
+    private lateinit var providerPage: TextView
     private var browser: WebView?=null
     private var metadata: WebView?=null
     private var choices=emptyList<WebPlayerChoice>()
@@ -46,7 +50,18 @@ class WebPlaybackActivity: Activity() {
     companion object {
         fun open(activity: Activity,page: WatchPage,title: String) {
             require(WebProviders.validPage(page))
+            if (page.provider == ViprowGuide.eventProvider) {
+                openInBrowser(activity, page.url)
+                return
+            }
             activity.startActivity(Intent(activity,WebPlaybackActivity::class.java).putExtra("watchPage",WebProviders.pagesJson(listOf(page)).toString()).putExtra("title",title))
+        }
+        private fun openInBrowser(activity: Activity, url: String) {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(activity, "A web browser is required to open this event page.", Toast.LENGTH_LONG).show()
+            }
         }
     }
     private fun dp(value: Int)=(value*resources.displayMetrics.density).toInt()
@@ -64,6 +79,8 @@ class WebPlaybackActivity: Activity() {
         layout.addView(bar)
         status=label("Finding published provider players…",12f).apply { setTextColor(Color.LTGRAY);accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
         layout.addView(status)
+        providerPage = label("Open VIPRow event in browser").apply { visibility = View.GONE }
+        layout.addView(providerPage)
         surface=FrameLayout(this);layout.addView(surface,LinearLayout.LayoutParams(-1,0,1f))
         loading=ProgressBar(this);surface.addView(loading,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.CENTER))
         val controls=LinearLayout(this)
@@ -87,6 +104,7 @@ class WebPlaybackActivity: Activity() {
     private fun error(message: String) { loading.visibility=View.GONE;status.text=message }
     private fun discover() {
         generation++;val request=generation;selected=0;choices=emptyList();blocked.clear();attemptedPlayers.clear();disposeMetadata();disposePlayer()
+        providerPage.visibility = View.GONE
         loading.visibility=View.VISIBLE;status.text="Finding published players · ${page.label.ifBlank { page.provider }}…"
         if(page.provider=="direct" && WebProviders.playerRule(page.url)?.id!="daddy") { choices=listOf(WebPlayerChoice(page.url,WebProviders.playerRule(page.url)!!.id,page.label));play(0);return }
         if(page.provider in setOf("streamcenter","direct")) {
@@ -113,13 +131,17 @@ class WebPlaybackActivity: Activity() {
                 val document=documentGeneration
                 fun scan(attempt: Int) {
                     if(metadata!==v || request!=generation || document!=documentGeneration || isDestroyed) return
-                    val script=if(!eventLoaded) """(function(){const id=${JSONObject.quote(page.eventId)};const a=[...document.querySelectorAll('a[href]')].find(a=>{try{return new URL(a.href).pathname.split('/').includes(id)}catch(e){return false}});return a?a.href:''})()"""
+                    val script=if(!eventLoaded) """(function(){const id=${JSONObject.quote(page.eventId)};const a=[...document.querySelectorAll('a[href]')].find(a=>{try{return new URL(a.href).pathname.split('/').filter(Boolean).pop()===id}catch(e){return false}});return a?a.href:''})()"""
                     else """(function(){return JSON.stringify([...document.querySelectorAll('a[href],a[data-href],a[data-url],iframe[src],iframe[data-src]')].map(x=>{try{return {url:new URL(x.getAttribute('href')||x.dataset.href||x.dataset.url||x.getAttribute('src')||x.dataset.src||'',document.baseURI).href,label:(x.getAttribute('title')||x.getAttribute('aria-label')||x.innerText||'').replace(/open_in_new/g,'').trim().slice(0,100)}}catch(e){return null}}).filter(Boolean))})()"""
                     v.evaluateJavascript(script) { raw ->
                         if(metadata!==v || request!=generation || document!=documentGeneration) return@evaluateJavascript
                         val decoded=runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
                         if(!eventLoaded) {
-                            if(WebProviders.viprowEvent(decoded) && WebProviders.metadataUrl(page,decoded)) { eventLoaded=true;v.loadUrl(decoded);return@evaluateJavascript }
+                            if(WebProviders.viprowEvent(decoded) && WebProviders.metadataUrl(page,decoded)) {
+                                providerPage.setOnClickListener { openInBrowser(this@WebPlaybackActivity, decoded) }
+                                providerPage.visibility = View.VISIBLE
+                                eventLoaded=true;v.loadUrl(decoded);return@evaluateJavascript
+                            }
                         } else {
                             val rows=runCatching { JSONArray(decoded) }.getOrNull()
                             val players=if(rows==null) emptyList() else (0 until minOf(rows.length(),5000)).mapNotNull { i ->

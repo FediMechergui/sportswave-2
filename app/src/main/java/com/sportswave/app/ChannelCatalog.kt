@@ -13,6 +13,18 @@ object ChannelCatalog {
     fun sorted(sources: List<Source>): List<Source> = sources.distinctBy { it.id }.sortedWith(compareBy<Source> { if(isSports(it)) 0 else 1 }.thenBy { quality(it) })
     private fun identity(source: Source) = source.provider.lowercase()+":"+source.name.lowercase().replace(Regex("\\b(1080p|720p|360p|244p|fhd|hd|sd)\\b"),"").filter { it.isLetterOrDigit() }
     fun unique(sources: List<Source>): List<Source> = sorted(sources).distinctBy { identity(it) }
-    fun alternatives(source: Source, sources: List<Source>): List<Source> = sorted(sources.filter { it.integration=="yacine" && identity(it)==identity(source) })
-    fun nextAlternative(source: Source, sources: List<Source>, attempted: Set<String>): Source? = alternatives(source,sources).firstOrNull { it.id!=source.id && it.id !in attempted }
+    fun alternatives(source: Source, sources: List<Source>): List<Source> {
+        if (source.integration != "yacine") return emptyList()
+        val endpoint = YacineApi.canonicalEndpoint(source.serviceUrl.ifBlank { YacineApi.DEFAULT_ENDPOINT })
+        return sorted(sources.filter {
+            it.integration == "yacine" && identity(it) == identity(source) &&
+                YacineApi.canonicalEndpoint(it.serviceUrl.ifBlank { YacineApi.DEFAULT_ENDPOINT }) == endpoint
+        })
+    }
+
+    /** The caller supplies this event's assigned broadcasts, or this channel's quality variants. */
+    fun nextAlternative(source: Source, sources: List<Source>, attempted: Set<String>, eventPlayback: Boolean = false): Source? {
+        val remaining = sources.filter { it.id != source.id && it.id !in attempted && it.integration != "web" && !it.demo }
+        return alternatives(source, remaining).firstOrNull() ?: remaining.firstOrNull().takeIf { eventPlayback }
+    }
 }

@@ -37,41 +37,45 @@ object ExtraScheduleFeeds {
         }
         error("Too many provider redirects")
     }
-    private fun cached(key: String,ttl: Long=120_000,load:()->List<Event>):List<Event> {
+    internal fun cached(key: String,ttl: Long=120_000,load:()->List<Event>):List<Event> {
         cache[key]?.takeIf { System.currentTimeMillis()-it.first<ttl }?.let { return it.second }
+        if (cache.size >= 256) {
+            val cutoff = System.currentTimeMillis() - 3_600_000L
+            cache.entries.removeIf { it.value.first < cutoff }
+        }
         return load().also { cache[key]=System.currentTimeMillis() to it }
     }
-    fun load(date: LocalDate): ScheduleResult {
+    fun tasks(date: LocalDate): List<Pair<String, () -> List<Event>>> {
         val tasks=listOf<Pair<String,()->List<Event>>>(
-            "VIPRow" to { cached("viprow") { viprow() } },
+            ViprowGuide.liveSource to {
+                cached("viprow-live", 60_000) { ViprowGuide.parseDirectory(get(ViprowGuide.liveUrl), live = true) }
+            },
+            ViprowGuide.upcomingSource to {
+                cached("viprow-upcoming", 300_000) { ViprowGuide.parseDirectory(get(ViprowGuide.upcomingUrl), live = false) }
+            },
             "StreamCenter" to { cached("streamcenter") { parseStreamCenter(JSONArray(get("https://streamcenter.st/api/matches/all"))) } },
             "Livekora" to { cached("livekora") { parseLivekora(get("https://www.livekora.vip/",setOf("www.livekora.vip","livekora.vip"))) } },
             "Yalla" to { cached("yalla-$date") { val today=LocalDate.now();val path=when(date) { today->"/ar/";today.minusDays(1)->"/ar/yesterday-matches/";today.plusDays(1)->"/ar/tomorrow-matches/";else->return@cached emptyList<Event>() };parseYalla(get("https://yallashootkoora.online$path")) } },
             "FilGoal" to { cached("filgoal-$date") { parseFilGoal(get("https://www.filgoal.com/matches?date=$date"),date) } },
-            "ESPN Football" to { cached("football-$date") { espnDays("soccer/all","Football","ESPN Football",date) } },
-            "ESPN NBA" to { cached("nba-$date") { espnDays("basketball/nba","Basketball","ESPN NBA",date) } },
-            "ESPN NFL" to { cached("nfl-$date") { espnDays("football/nfl","American football","ESPN NFL",date) } },
-            "ESPN F1" to { cached("f1-${date.year}",3_600_000) { parseEspn(JSONObject(get("https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard?dates=${date.year}&limit=1000")),"Motorsport","ESPN F1") } },
-            "ESPN NHL" to { cached("nhl-$date") { espnDays("hockey/nhl","Ice hockey","ESPN NHL",date) } },
-            "ESPN MLB" to { cached("mlb-$date") { espnDays("baseball/mlb","Baseball","ESPN MLB",date) } },
             "Raceweek" to { cached("raceweek",3_600_000) { raceweek() } }
         )
-        val pool=java.util.concurrent.Executors.newFixedThreadPool(5)
-        try {
-            val jobs=tasks.map { (name,task) -> name to pool.submit<List<Event>> { task() } }
-            val errors=mutableListOf<String>();val events=mutableListOf<Event>()
-            for((name,job) in jobs) runCatching { job.get(90,java.util.concurrent.TimeUnit.SECONDS) }.onSuccess { events+=it }.onFailure { failure ->
-                errors+=name;job.cancel(true)
-                val reason=failure.cause ?: failure
-                android.util.Log.w("SportsWaveFeeds","$name: ${reason.javaClass.simpleName}: ${reason.message?.take(140)}")
-            }
-            return ScheduleResult(EventSchedule.merge(events.filter { onDate(it,date) }),errors)
-        } finally { pool.shutdownNow() }
+        val days = SportsFeeds.boardDates(date)
+        val selected = EspnCalendar.tasks(days.first())
+        val adjacent = days.drop(1).flatMap(EspnCalendar::tasks)
+        // Start the live directories and major scoreboards before slower archive and section requests.
+        return tasks.take(3) + selected.take(5) + tasks.drop(3) + selected.drop(5) + adjacent + viprowSectionTasks()
     }
-    fun onDate(e: Event,date: LocalDate,zone: ZoneId=ZoneId.systemDefault()): Boolean = runCatching {
-        val start=Instant.parse(e.startUtc)
-        if(e.listingSource=="Raceweek" && e.endUtc.isNotBlank()) start<date.plusDays(1).atStartOfDay(zone).toInstant() && Instant.parse(e.endUtc)>date.atStartOfDay(zone).toInstant()
-        else start.atZone(zone).toLocalDate()==date
+    fun onDate(event: Event, date: LocalDate, zone: ZoneId = ZoneId.systemDefault(), now: Instant = Instant.now()): Boolean = runCatching {
+        val start = Instant.parse(event.startUtc)
+        val dayStart = date.atStartOfDay(zone).toInstant()
+        val nextDay = date.plusDays(1).atStartOfDay(zone).toInstant()
+        when {
+            start >= nextDay -> false
+            start >= dayStart -> true
+            event.listingSource == "Raceweek" -> Instant.parse(event.endUtc) > dayStart
+            date != now.atZone(zone).toLocalDate() || EventSchedule.phase(event, now) != AiringPhase.AIRING -> false
+            else -> EventSchedule.confirmedLive(event, now) || (event.endUtc.isNotBlank() && Instant.parse(event.endUtc) > now)
+        }
     }.getOrDefault(false)
     /** Read the site's inline JSON values without executing its JavaScript. */
     fun inlineValue(script: String,key: String): String? {
@@ -84,16 +88,14 @@ object ExtraScheduleFeeds {
         }
         return null
     }
-    private fun viprow(): List<Event> {
-        val pool=java.util.concurrent.Executors.newFixedThreadPool(4)
-        try {
-            val jobs=viprowSports.map { (slug,sport) -> pool.submit<List<Event>> { val url="https://viprow.im/sports/$slug/";parseViprow(get(url),slug,sport) } }
-            val results=jobs.map { runCatching { it.get(45,java.util.concurrent.TimeUnit.SECONDS) } }
-            check(results.all { it.isSuccess }) { "VIPRow sections incomplete; saved listings retained" }
-            return results.flatMap { it.getOrThrow() }
-        } finally { pool.shutdownNow() }
+    private fun viprowSectionTasks(): List<Pair<String, () -> List<Event>>> = viprowSports.map { (slug, sport) ->
+        "VIPRow / $slug" to {
+            cached("viprow-$slug") { parseViprow(get("https://viprow.im/sports/$slug/"), slug, sport) }
+        }
     }
     private val pair=Regex("\\s+(?i:vs\\.?|v\\.?|[-–])\\s+")
+    private val versus = Regex("""\s+v(?:s)?\.?\s+""", RegexOption.IGNORE_CASE)
+    private val tennisTournament = Regex("""\b(?:ATP|WTA|Cup|Open|Finals|Championships?)\b""", RegexOption.IGNORE_CASE)
     fun parseViprow(html: String,slug: String,sport: String): List<Event> {
         val script=Jsoup.parse(html).select("script").firstOrNull { it.data().contains("window.ftbPageData") }?.data() ?: error("VIPRow data unavailable")
         val rows=JSONArray(inlineValue(script,"schedule") ?: error("Missing schedule"))
@@ -102,13 +104,13 @@ object ExtraScheduleFeeds {
         return (0 until minOf(rows.length(),2000)).mapNotNull { i -> runCatching {
             val o=rows.getJSONObject(i);val id=o.optString("id");require(id.matches(Regex("[0-9]{1,20}")))
             val title=o.getString("name").trim();val start=o.getLong("start");require(start>0 && title.isNotBlank())
-            val sides=title.split(pair,limit=2)
             val nonTeam=sport in setOf("Motorsport","Golf","Cycling","Horse racing","Combat","Snooker","Darts","Other")
-            if(sides.size!=2 && !nonTeam) return@runCatching null
+            val sides=title.split(if(nonTeam) versus else pair,limit=2)
+            if(sides.size!=2 && !nonTeam && !(sport=="Tennis" && tennisTournament.containsMatchIn(title))) return@runCatching null
             if(sport=="Motorsport" && !Regex("(?i)race|grand prix|gran premio|practice|qualif|sprint|nascar|indycar|motogp").containsMatchIn(title)) return@runCatching null
             val end=o.optLong("end").takeIf { it>start }?.let { Instant.ofEpochSecond(it).toString() }.orEmpty()
             val league=leagues.optJSONObject(o.optString("league_id"))?.optString("name").orEmpty()
-            Event("viprow-$id",sport,league,if(nonTeam) title else sides[0],if(nonTeam) "" else sides[1],0,0,ScheduleFeeds.imageFor(sport),startUtc=Instant.ofEpochSecond(start).toString(),endUtc=end,demo=false,listingSource="VIPRow",status="Schedule time only",
+            Event("viprow-$id",sport,league,sides.first(),sides.getOrNull(1).orEmpty(),0,0,ScheduleFeeds.imageFor(sport),startUtc=Instant.ofEpochSecond(start).toString(),endUtc=end,demo=false,listingSource="VIPRow",status="Schedule time only",
                 watchPages=listOf(WatchPage("viprow","https://viprow.im/sports/$slug/",id,"VIPRow")))
         }.getOrNull() }.distinctBy { it.id }
     }
@@ -197,28 +199,6 @@ object ExtraScheduleFeeds {
             }.getOrNull() }
         }
     }
-    fun parseEspn(root: JSONObject,sport: String,provider: String): List<Event> {
-        val rows=root.getJSONArray("events");val result=mutableListOf<Event>()
-        for(i in 0 until minOf(rows.length(),2000)) {
-            val event=rows.getJSONObject(i);val comps=event.optJSONArray("competitions") ?: continue
-            for(j in 0 until comps.length()) runCatching {
-                val c=comps.getJSONObject(j);val start=java.time.OffsetDateTime.parse(c.optString("date").ifBlank { event.getString("date") }).toInstant()
-                val teams=c.optJSONArray("competitors") ?: JSONArray();val sides=(0 until teams.length()).map { teams.getJSONObject(it) }
-                val home=sides.firstOrNull { it.optString("homeAway")=="home" };val away=sides.firstOrNull { it.optString("homeAway")=="away" }
-                fun name(o: JSONObject?)=o?.optJSONObject("team")?.optString("displayName").orEmpty()
-                val session=c.optJSONObject("type")?.optString("abbreviation").orEmpty()
-                val status=c.optJSONObject("status")?.optJSONObject("type") ?: event.optJSONObject("status")?.optJSONObject("type")
-                val phase=when { status?.optBoolean("completed")==true->"finished";status?.optString("state")=="in"->"live";else->"scheduled" }
-                result+=Event("${provider.replace(" ","-")}-${event.getString("id")}-${c.getString("id")}",sport,provider,if(sport=="Motorsport") event.getString("name")+" · "+session else name(home).ifBlank { event.getString("name") },if(sport=="Motorsport") "" else name(away),0,0,ScheduleFeeds.imageFor(sport),startUtc=start.toString(),demo=false,listingSource=provider,status=phase,homeCrest=home?.optJSONObject("team")?.optString("logo").orEmpty(),awayCrest=away?.optJSONObject("team")?.optString("logo").orEmpty(),
-                    score=if(sport!="Motorsport" && phase in setOf("live","finished")) "${home?.optString("score").orEmpty()} – ${away?.optString("score").orEmpty()}" else "")
-            }
-        }
-        return result.distinctBy { it.id }
-    }
-    private fun espnDays(route: String,sport: String,provider: String,date: LocalDate): List<Event> = (-1L..1L).flatMap { offset ->
-        val key=date.plusDays(offset).toString().replace("-","")
-        parseEspn(JSONObject(get("https://site.api.espn.com/apis/site/v2/sports/$route/scoreboard?dates=$key&limit=1000")),sport,provider)
-    }.distinctBy { it.id }
     private fun raceweek(): List<Event> {
         val base="https://raceweek.io/";val doc=Jsoup.parse(get(base),base)
         val urls=doc.select("a[href]").map { it.absUrl("href") }.filter { WebProviders.uri(it)?.host=="raceweek.io" && URI(it).path in setOf("/f1/","/motogp/","/wec/","/imsa/","/indycar/","/nascar/") }.distinct()
