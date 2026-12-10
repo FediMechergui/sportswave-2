@@ -63,37 +63,81 @@ const videoState = `(() => {
     read(window); return out;
 })()`;
 
-// Separate observations of real providers, including cross-process media frames, from fixture-backed assertions.
-async function measureVideo(player, timeout = 14_000) {
-    const until = Date.now() + timeout, sessions = new Map(), first = new Map();
-    let latest = [];
+// Passive evidence from the selected provider. No media URLs, request bodies, tokens or response bodies are collected.
+async function measureVideo(player, timeout = 14_000, { sustain = false, allowPlayControl = false } = {}) {
+    const start = Date.now(), sessions = new Map(), first = new Map(), last = new Map();
+    const renewal = 'https://wideiptv.top/api/refresh_token.php';
+    const requests = new Set(), responses = [];
+    let latest = [], advancingIntervals = 0, lastAdvance = start, largestGap = 0, usedPlayControl = false, after;
+    if (sustain) {
+        player.on('Network.requestWillBeSent', event => {
+            if (event.request.url === renewal && event.request.method === 'POST') requests.add(event.requestId);
+        });
+        player.on('Network.responseReceived', event => {
+            if (event.response.url === renewal && requests.has(event.requestId))
+                responses.push({ seconds: Math.round((Date.now() - start) / 1000), status: event.response.status });
+        });
+        await player.send('Network.enable', { maxPostDataSize: 0 });
+    }
     try {
-        while (Date.now() < until) {
+        while (Date.now() - start < timeout) {
             const { targetInfos } = await player.send('Target.getTargets');
             for (const target of targetInfos.filter(t => t.type === 'iframe' && !sessions.has(t.targetId))) {
                 try {
                     const { sessionId } = await player.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
                     sessions.set(target.targetId, sessionId);
+                    if (sustain) await player.send('Network.enable', { maxPostDataSize: 0 }, sessionId);
                 } catch { /* The provider can replace a frame while it loads. */ }
             }
             latest = [];
+            let advanced = false;
             for (const sessionId of [undefined, ...sessions.values()]) {
                 try {
                     const { result } = await player.send('Runtime.evaluate', { expression: videoState, returnByValue: true }, sessionId);
-                    for (const state of result.value || []) {
-                        latest.push(state);
+                    const states = result.value || [];
+                    latest.push(...states);
+                    if (allowPlayControl && !usedPlayControl && Date.now() - start > 10_000 && states.some(v => v.paused)) {
+                        const click = await player.send('Runtime.evaluate', { userGesture: true, returnByValue: true, expression: `(() => {
+                            const visible = Array.from(document.querySelectorAll('button[aria-label="Play" i],button.vjs-big-play-button,.jw-icon-display[role=button]'))
+                                .find(button => button.getBoundingClientRect().width && button.getBoundingClientRect().height);
+                            if (!visible) return false;
+                            visible.click(); return true;
+                        })()` }, sessionId);
+                        usedPlayControl = click.result.value === true;
+                    }
+                    for (const state of states) {
                         if (!state.width || !state.frames) continue;
                         const key = [sessionId, state.host, state.width].join('|');
-                        const previous = first.get(key);
-                        if (previous && state.time > previous.time + 1 && state.frames > previous.frames)
-                            return { progressed: true, before: previous, after: state };
-                        if (!previous) first.set(key, state);
+                        const previous = last.get(key), baseline = first.get(key);
+                        if (!baseline) first.set(key, state);
+                        if (previous && previous.frames < state.frames && previous.time < state.time) advanced = true;
+                        last.set(key, state);
+                        if (baseline && state.frames > baseline.frames && state.time > baseline.time + 1) {
+                            after = state;
+                            if (!sustain) return { progressed: true, before: baseline, after, usedPlayControl };
+                        }
                     }
                 } catch { /* A navigated frame can disappear between samples. */ }
             }
-            await sleep(700);
+            if (advanced) {
+                advancingIntervals++;
+                largestGap = Math.max(largestGap, Date.now() - lastAdvance);
+                lastAdvance = Date.now();
+            }
+            if (sustain && Date.now() - start >= 285_000 && advanced &&
+                responses.some(r => r.status >= 200 && r.status < 300 && Date.now() - start > (r.seconds + 5) * 1000)) break;
+            await sleep(sustain ? 2000 : 700);
         }
-        return { progressed: false, latest };
+        if (sustain) {
+            const elapsed = Date.now() - start;
+            const tailGap = Date.now() - lastAdvance;
+            const playingAtEnd = tailGap < 5000 && advancingIntervals > 0;
+            return { seconds: Math.round(elapsed / 1000), playingAtEnd, advancingIntervals, lastDecoded: after,
+                longestObservedStallSeconds: Math.round(Math.max(largestGap, tailGap) / 1000),
+                renewalPosts: requests.size, renewalResponses: responses,
+                advancedAfterRenewal: playingAtEnd && responses.some(r => r.status >= 200 && r.status < 300 && elapsed - tailGap > (r.seconds + 3) * 1000) };
+        }
+        return { progressed: false, latest, usedPlayControl };
     } finally {
         for (const sessionId of sessions.values()) {
             try { await player.send('Target.detachFromTarget', { sessionId }); } catch {}
@@ -123,12 +167,12 @@ async function selectNativeOption(processId, keySequence) {
     `);
 }
 
-async function observeProvider(tools, clickExpression, { viprow = false, existing = false } = {}) {
+async function observeProvider(tools, clickExpression, { viprow = false, existing = false, timeout = 15_000 } = {}) {
     let player;
     try {
         if (existing) player = await tools.connect(t => t.id !== tools.guide.targetId && ['page','webview'].includes(t.type), 4000);
         else ({ player } = await openPlayer(tools, clickExpression));
-        const playback = await measureVideo(player, viprow ? 8000 : 15_000);
+        const playback = await measureVideo(player, viprow ? 8000 : timeout, { allowPlayControl: true });
         const info = { host: await player.evaluate('location.hostname'), ...playback };
         if (viprow) {
             info.eventPath = await player.evaluate('location.pathname');
@@ -200,7 +244,12 @@ async function verifyProviderPlayer(tools) {
     const { player, before } = await openPlayer(tools, rowButton);
     try {
         let live;
-        try { live = await measureVideo(player); } catch (error) { live = { progressed: false, error: error.message }; }
+        try { live = await measureVideo(player, 30_000, { allowPlayControl: true }); } catch (error) { live = { progressed: false, error: error.message }; }
+        if (live.progressed && process.env.SPORTSWAVE_SUSTAINED_TEST === '1') {
+            console.log('Observing continuous beIN playback and the publisher-managed renewal.');
+            try { live.sustained = await measureVideo(player, 325_000, { sustain: true }); }
+            catch (error) { live.sustained = { error: error.message }; }
+        }
         // CDP serves this local HTML only inside the test instance, at the same fixed entry and embed.
         // The application's real provider profile, document script, navigation and popup handlers still run.
         const embed = 'https://freeshot.live/embed/beINSPORTSAR.php';

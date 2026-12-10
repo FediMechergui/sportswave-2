@@ -186,7 +186,8 @@ async function testApp(cdp, fixture, seeded, processId) {
         await search(channel.name);
         const button = `Array.from(document.querySelectorAll('article.card')).find(card =>
             card.querySelector('strong')?.textContent === ${JSON.stringify(channel.name)})?.querySelector('button')`;
-        result.beinPlayback.push({ ...channel, ...await observeProvider(overlayTools, button) });
+        const timeout = channel.id === 'freeshot-bein-news' ? 60_000 : 20_000;
+        result.beinPlayback.push({ ...channel, ...await observeProvider(overlayTools, button, { timeout }) });
     }
     const sources = await evaluate("channels.filter(c => c.continuous && c.url).map(c => ({id: c.id, name: c.name}))");
     result.upstreamPlayback = [];

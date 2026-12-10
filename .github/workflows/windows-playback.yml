@@ -27,6 +27,9 @@ jobs:
       - name: Publish the Windows app
         shell: pwsh
         run: ./desktop/build.ps1
+      - name: Check the provider renewal policy
+        shell: pwsh
+        run: dotnet run --project desktop/tests/provider-policy/ProviderPolicy.csproj --artifacts-path "$env:RUNNER_TEMP/sportswave-policy"
       - name: Verify WebView2 Runtime
         shell: pwsh
         run: |
@@ -43,6 +46,8 @@ jobs:
           if (!$runtime) { throw 'WebView2 Runtime executable not found' }
           Write-Output $runtime.VersionInfo.ProductVersion
       - name: Launch the published EXE and test playback
+        env:
+          SPORTSWAVE_SUSTAINED_TEST: '1'
         shell: pwsh
         run: node desktop/tests/native.cjs artifacts/windows/SportsWave.exe
       - name: Upload Windows executable and test evidence
