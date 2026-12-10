@@ -48,13 +48,19 @@ class WebPlaybackActivity: Activity() {
     private val attemptedPlayers=mutableSetOf<String>()
 
     companion object {
-        fun open(activity: Activity,page: WatchPage,title: String) {
+        const val EVENT_OPTIONS_REQUEST = 4103
+
+        fun open(activity: Activity,page: WatchPage,title: String, otherEventOptions: Boolean = false) {
             require(WebProviders.validPage(page))
-            if (page.provider == ViprowGuide.eventProvider) {
+            if (WebProviders.opensInBrowser(page)) {
                 openInBrowser(activity, page.url)
                 return
             }
-            activity.startActivity(Intent(activity,WebPlaybackActivity::class.java).putExtra("watchPage",WebProviders.pagesJson(listOf(page)).toString()).putExtra("title",title))
+            val intent = Intent(activity, WebPlaybackActivity::class.java)
+                .putExtra("watchPage", WebProviders.pagesJson(listOf(page)).toString())
+                .putExtra("title", title).putExtra("otherEventOptions", otherEventOptions)
+            if (otherEventOptions) activity.startActivityForResult(intent, EVENT_OPTIONS_REQUEST)
+            else activity.startActivity(intent)
         }
         private fun openInBrowser(activity: Activity, url: String) {
             try {
@@ -81,6 +87,11 @@ class WebPlaybackActivity: Activity() {
         layout.addView(status)
         providerPage = label("Open VIPRow event in browser").apply { visibility = View.GONE }
         layout.addView(providerPage)
+        if (intent.getBooleanExtra("otherEventOptions", false)) {
+            layout.addView(label("Other viewing options").apply {
+                setOnClickListener { setResult(RESULT_OK); finish() }
+            })
+        }
         surface=FrameLayout(this);layout.addView(surface,LinearLayout.LayoutParams(-1,0,1f))
         loading=ProgressBar(this);surface.addView(loading,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.CENTER))
         val controls=LinearLayout(this)
@@ -162,8 +173,8 @@ class WebPlaybackActivity: Activity() {
         view.postDelayed({ if(metadata===view && request==generation) { disposeMetadata();error("Provider discovery timed out. Refresh servers to retry.") } },25000)
     }
     private fun found(players: List<WebPlayerChoice>) {
-        choices=players
-        if(players.isEmpty()) error("No reviewed player is available for this event.") else play(0)
+        choices=players.distinctBy { it.url }.take(30)
+        if(choices.isEmpty()) error("No reviewed player is available for this event.") else play(0)
     }
     private fun showChoices() {
         if(choices.isEmpty()) { error("No players loaded. Use Refresh servers.");return }
@@ -178,35 +189,64 @@ class WebPlaybackActivity: Activity() {
         loading.visibility=View.VISIBLE
         status.text="${choice.label} · Provider programming may differ. Use Servers if video stalls."
         val view=newBrowser();browser=view;surface.addView(view,0,FrameLayout.LayoutParams(-1,-1))
+        val frameNavigations = mutableSetOf<String>()
+        fun recover(reason: String) {
+            if (browser !== view || stopped || failed) return
+            failed = true
+            loading.visibility = View.GONE
+            val next = WebPlayerHealth.next(choices, attemptedPlayers)
+            if (next == null) {
+                val action = when {
+                    intent.getBooleanExtra("otherEventOptions", false) -> "Choose Other viewing options."
+                    providerPage.visibility == View.VISIBLE -> "You can open this event on VIPRow."
+                    else -> "Refresh servers to check again."
+                }
+                error("$reason. No untried published servers remain. $action")
+                return
+            }
+            status.text = "$reason. Trying another published server…"
+            view.postDelayed({
+                if (browser === view && !stopped && !isDestroyed && !isFinishing) play(next)
+            }, 1200)
+        }
         val earlyScripts=androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
         if(earlyScripts) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view,WebPlayerHealth.script,WebProviders.rules.flatMap { it.hosts }.map { "https://$it" }.toSet())
         if(choice.provider=="alba" && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view,"if(typeof window.chrome==='undefined')window.chrome={};",setOf("https://pl.matchlivehd.com"))
         }
         view.webViewClient=object: WebViewClient() {
-            override fun shouldOverrideUrlLoading(v: WebView,r: WebResourceRequest)=!WebProviders.allowsPlayerNavigation(entry,r.url.toString(),r.isForMainFrame)
+            override fun shouldOverrideUrlLoading(v: WebView,r: WebResourceRequest): Boolean {
+                val url = r.url.toString()
+                val allowed = WebProviders.allowsPlayerNavigation(entry, url, r.isForMainFrame)
+                if (allowed && !r.isForMainFrame && frameNavigations.size < 64) frameNavigations.add(url)
+                return !allowed
+            }
             override fun shouldInterceptRequest(v: WebView,r: WebResourceRequest): WebResourceResponse? {
                 val allowed=if(r.isForMainFrame) WebProviders.allowsPlayerNavigation(entry,r.url.toString(),true) else WebProviders.allowsPlayerResource(entry,r.url.toString())
                 if(!allowed && blocked.add(r.url.host.orEmpty()) && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) android.util.Log.i("SportsWaveWeb","Blocked host=${r.url.host} main=${r.isForMainFrame}")
                 return if(allowed) null else emptyResponse()
             }
             override fun onPageFinished(v: WebView,url: String) { if(browser===v) { loading.visibility=View.GONE;if(!earlyScripts) v.evaluateJavascript(WebPlayerHealth.script,null) } }
-            override fun onReceivedError(v: WebView,r: WebResourceRequest,e: android.webkit.WebResourceError) { if(r.isForMainFrame && browser===v) error("Player page unavailable. Use Servers or Retry.") }
-            override fun onReceivedHttpError(v: WebView,r: WebResourceRequest,e: WebResourceResponse) { if(browser!==v || failed) return;if(r.isForMainFrame) { failed=true;error("Player page returned HTTP ${e.statusCode}. Use Servers.") } else status.text="Provider request failed (HTTP ${e.statusCode}). Switch server if video stalls." }
+            override fun onReceivedError(v: WebView,r: WebResourceRequest,e: android.webkit.WebResourceError) { if(r.isForMainFrame) recover("Player page unavailable") }
+            override fun onReceivedHttpError(v: WebView,r: WebResourceRequest,e: WebResourceResponse) {
+                if(browser !== v || failed) return
+                if(r.isForMainFrame) recover("Player page returned HTTP ${e.statusCode}")
+                else {
+                    val url = r.url.toString()
+                    val destination = r.requestHeaders.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
+                    if (WebProviders.failedPlayerFrame(entry, url, e.statusCode, e.mimeType, destination, url in frameNavigations)) {
+                        recover("Embedded player returned HTTP ${e.statusCode}")
+                    }
+                }
+            }
             override fun onRenderProcessGone(v: WebView,detail: android.webkit.RenderProcessGoneDetail): Boolean { if(browser===v) { disposePlayer();error("Web player stopped. Use Retry to reopen it.") };return true }
         }
         view.webChromeClient=object: WebChromeClient() {
             override fun onConsoleMessage(message:android.webkit.ConsoleMessage):Boolean {
                 val code=WebPlayerHealth.code(message.message()) ?: return false
                 if(browser!==view || stopped || failed || (message.sourceId()!=WebPlayerHealth.SOURCE && !WebProviders.allowsPlayerResource(entry,message.sourceId()))) return false
-                failed=true
-                val reason=WebPlayerHealth.message(code)
-                val next=WebPlayerHealth.next(choices,attemptedPlayers)
-                if(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) android.util.Log.i("SportsWaveWeb","JW code=$code; next=${next ?: -1}")
-                if(next==null) error("$reason. Use Servers, Retry or Refresh servers.") else {
-                    status.text="$reason. Trying another published server…"
-                    view.postDelayed({ if(browser===view && !stopped && !isDestroyed && !isFinishing) play(next) },1200)
-                }
+                if(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) android.util.Log.i("SportsWaveWeb","Player error=$code")
+                recover(WebPlayerHealth.message(code))
                 return true
             }
             override fun onCreateWindow(v: WebView?,dialog: Boolean,gesture: Boolean,result: android.os.Message?)=false

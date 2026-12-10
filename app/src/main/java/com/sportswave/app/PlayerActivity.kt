@@ -59,7 +59,11 @@ class PlayerActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor=dark; window.navigationBarColor=dark
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val sources = Store(this).all().associateBy { it.id }
+        val sources = Store(this).all().associateBy { it.id }.toMutableMap()
+        if (intent.getBooleanExtra("bundledChannel", false)) {
+            val selectedId = intent.getStringExtra("sourceId")
+            Catalog.channels.firstOrNull { it.id == selectedId }?.let { sources[it.id] = it }
+        }
         original = sources[savedInstanceState?.getString("selectedSource") ?: intent.getStringExtra("sourceId")]
         val ids = intent.getStringArrayExtra("alternatives").orEmpty()
         alternatives = (listOfNotNull(original) + ids.mapNotNull { sources[it] })

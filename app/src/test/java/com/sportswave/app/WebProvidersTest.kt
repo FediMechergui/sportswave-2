@@ -33,4 +33,19 @@ class WebProvidersTest {
         val event=Catalog.events.first().copy(broadcasts=listOf(Broadcast(provider="beIN",channelName="beIN SPORTS 9")))
         assertTrue(BroadcastRouting.matches(event,listOf(candidate)).isEmpty())
     }
+    @Test fun onlyTerminalResponsesFromReviewedPlayerDocumentsTriggerFailover() {
+        val child = "https://thedaddy.li/stream/stream-318.php"
+        for (code in listOf(401, 403, 404, 410, 502)) {
+            assertTrue(WebProviders.failedPlayerFrame(entry, child, code, "text/html; charset=UTF-8", "iframe", false))
+        }
+        assertTrue(WebProviders.failedPlayerFrame(entry, child, 403, "text/html", null, true))
+        assertFalse(WebProviders.failedPlayerFrame(entry, child, 403, "text/html", null, false))
+        assertFalse(WebProviders.failedPlayerFrame(entry, child, 403, "text/html", "empty", true))
+        assertFalse(WebProviders.failedPlayerFrame(entry, child, 403, "application/json", "iframe", true))
+        assertFalse(WebProviders.failedPlayerFrame(entry, child, 429, "text/html", "iframe", true))
+        for (url in listOf("https://thedaddy.li/ads/sponsor", "https://edge.wedd48c.top/segment.ts",
+                "https://xstream.st/advertising", "https://unreviewed.example/player")) {
+            assertFalse(url, WebProviders.failedPlayerFrame(entry, url, 403, "text/html", "iframe", true))
+        }
+    }
 }

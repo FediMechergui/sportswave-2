@@ -28,7 +28,7 @@ object Catalog {
         Event("padel-1", "Padel", "PADEL SHOWCASE", "Center court", "Doubles session", 15, 0, "tennis.jpg"),
         Event("nfl-1", "American football", "GRIDIRON SHOWCASE", "Kansas City", "Buffalo", 21, 0, "football.jpg", 1)
     )
-    val continuousSports = PublicChannelStreams.sports + listOf(
+    val continuousSports = PublicChannelStreams.sports + AlkassApi.channels + listOf(
         Source("bein-xtra-us","beIN SPORTS XTRA (US)","Multi-sport","https://bein-xtra-bein.amagi.tv/playlist.m3u8","application/x-mpegURL",provider="beIN US",channelId="bein-xtra-us",aliases=listOf("beIN SPORTS XTRA US")),
         Source("redbull-live","Red Bull TV (Europe/MENA)","Multi-sport","https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8","application/x-mpegURL",provider="Red Bull TV",channelId="redbull-tv",aliases=listOf("Red Bull TV"))
     )

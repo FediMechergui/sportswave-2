@@ -41,6 +41,7 @@ object WebProviders {
         }
     }
     fun viprowEvent(url: String): Boolean = uri(url)?.let { it.host=="viprow.im" && Regex("^/sports/[^/]+/[^/]+/[0-9]+/$").matches(it.rawPath) } ?: false
+    fun opensInBrowser(page: WatchPage): Boolean = page.provider == ViprowGuide.eventProvider && validPage(page)
     fun metadataUrl(page: WatchPage,url: String): Boolean {
         val u=uri(url) ?: return false
         return when(page.provider) {
@@ -61,6 +62,22 @@ object WebProviders {
         val selected=playerRule(entry) ?: return false
         val target=playerRule(url) ?: return false
         return if(mainFrame) target.id==selected.id else target in family(selected)
+    }
+    fun failedPlayerFrame(entry: String, url: String, status: Int, mime: String?, destination: String?,
+                          observedFrameNavigation: Boolean): Boolean {
+        if (status !in setOf(401, 403, 404, 410) && status !in 500..599) return false
+        val type = mime.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+        if (type !in setOf("text/html", "application/xhtml+xml")) return false
+        // Older WebViews may omit Fetch Metadata. Require a frame navigation observed by this player in that case.
+        val frameRequest = when (destination?.lowercase(Locale.ROOT)) {
+            "iframe", "frame" -> true
+            null, "" -> observedFrameNavigation
+            else -> false
+        }
+        if (!frameRequest || !allowsPlayerNavigation(entry, url, false)) return false
+        // A host-wide resource rule alone cannot distinguish a player document from an advertising frame.
+        val target = playerRule(url) ?: return false
+        return target.prefixes.any { it != "/" } || (target.id == "streamcenter" && uri(url)?.path?.startsWith("/embed/") == true)
     }
     fun allowsPlayerResource(entry: String,url: String): Boolean {
         val u=uri(url) ?: return false

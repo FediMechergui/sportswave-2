@@ -74,14 +74,23 @@ object YacineApi {
 
     fun syncCatalog(endpoint: String, onPackage: (ChannelPackage,List<Source>) -> Unit): CatalogSync {
         val pending=java.util.ArrayDeque(packages(endpoint).sortedBy { when { it.name.contains("720P",true) -> 0; it.name.contains("ALKASS",true) -> 1; it.name.contains("SPORT",true) -> 2; else -> 3 } })
+        check(pending.isNotEmpty()) { "The provider returned an empty catalog." }
         val visited=mutableSetOf<String>(); val leaves=mutableListOf<ChannelPackage>(); val failed=mutableListOf<String>()
         while(pending.isNotEmpty()) {
             val category=pending.removeFirst()
             if(!visited.add(category.id)) continue
             check(visited.size<=150) { "The provider catalog exceeds the supported package limit." }
             try {
-                if(category.children>0) packages(endpoint,category.id).forEach { pending.addLast(it.copy(name=category.name+" / "+it.name)) }
-                else { val sources=channels(endpoint,category); onPackage(category,sources); leaves.add(category) }
+                if(category.children>0) {
+                    val children = packages(endpoint,category.id)
+                    check(children.isNotEmpty()) { "The provider returned no subpackages." }
+                    children.forEach { pending.addLast(it.copy(name=category.name+" / "+it.name)) }
+                } else {
+                    val sources = channels(endpoint,category)
+                    check(sources.isNotEmpty()) { "The provider returned no channels." }
+                    onPackage(category,sources)
+                    leaves.add(category)
+                }
             } catch(e: Exception) { if(e is java.util.concurrent.CancellationException) throw e; failed.add(category.name) }
         }
         return CatalogSync(leaves,failed)
