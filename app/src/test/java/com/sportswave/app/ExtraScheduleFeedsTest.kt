@@ -44,8 +44,10 @@ class ExtraScheduleFeedsTest {
     }
     @Test fun streamcenterSoccerAndAmericanFootballAreDistinct() {
         fun row(id: String,category: String)=JSONObject().put("id",id).put("title","A vs B").put("category",category).put("date",1793230200000L).put("sources",JSONArray().put(JSONObject().put("source","iframe").put("id",id)))
-        val events=ExtraScheduleFeeds.parseStreamCenter(JSONArray().put(row("soccer-a","soccer")).put(row("nfl-a","football")))
-        assertEquals(listOf("Football","American football"),events.map { it.sport })
+        val events=ExtraScheduleFeeds.parseStreamCenter(JSONArray().put(row("soccer-a","soccer")).put(row("nfl-a","football"))
+            .put(row("ice","hockey")).put(row("unclassified","emerging-sport")))
+        assertEquals(listOf("Football","American football","Ice hockey","Other"),events.map { it.sport })
+        assertTrue(events.all { it.home == "A" && it.away == "B" })
         assertTrue(events.all { it.watchPages.single().provider=="streamcenter" })
     }
     @Test fun webPagesSurvivePersistenceAndExactContestMerging() {

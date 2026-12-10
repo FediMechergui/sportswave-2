@@ -116,11 +116,22 @@ object ExtraScheduleFeeds {
     }
     fun parseStreamCenter(rows: JSONArray): List<Event> = (0 until minOf(rows.length(),2000)).mapNotNull { i -> runCatching {
         val o=rows.getJSONObject(i);val id=o.getString("id");require(id.matches(Regex("[a-zA-Z0-9_-]{1,200}")))
-        val sport=when(o.getString("category")) { "soccer"->"Football";"football"->"American football";"basketball"->"Basketball";"baseball"->"Baseball";else->return@runCatching null }
+        val category = o.getString("category").lowercase(java.util.Locale.ROOT).replace('-', ' ')
+        val sport = when (category) {
+            "soccer" -> "Football"
+            "football" -> "American football"
+            "hockey" -> "Ice hockey"
+            "motor sports", "motor racing" -> "Motorsport"
+            "fight" -> "Combat"
+            else -> ScheduleFeeds.sport(category)
+        }
         val start=o.getLong("date");require(start>0)
         if((o.optJSONArray("sources")?.length() ?: 0)==0) return@runCatching null
         val teams=o.optJSONObject("teams");val home=teams?.optJSONObject("home")?.optString("name").orEmpty();val away=teams?.optJSONObject("away")?.optString("name").orEmpty()
-        Event("streamcenter-$id",sport,"StreamCenter",home.ifBlank { o.getString("title") },away,0,0,ScheduleFeeds.imageFor(sport),startUtc=Instant.ofEpochMilli(start).toString(),demo=false,listingSource="StreamCenter",status="Schedule time only",
+        val title = o.optString("title").trim()
+        val sides = if (title.isNotBlank() && (home.isBlank() || away.isBlank())) title.split(pair, limit = 2) else listOf(home, away)
+        if (sides.first().isBlank()) return@runCatching null
+        Event("streamcenter-$id",sport,"StreamCenter",sides.first(),sides.getOrNull(1).orEmpty(),0,0,ScheduleFeeds.imageFor(sport),startUtc=Instant.ofEpochMilli(start).toString(),demo=false,listingSource="StreamCenter",status="Schedule time only",
             watchPages=listOf(WatchPage("streamcenter","https://streamcenter.st/",id,"StreamCenter")))
     }.getOrNull() }
     fun streamCenterPlayers(id: String): List<WebPlayerChoice> {
