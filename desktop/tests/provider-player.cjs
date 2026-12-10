@@ -54,7 +54,8 @@ const videoState = `(() => {
         try {
             for(const v of w.document.querySelectorAll('video')) {
                 out.push({ host: w.location.hostname, width: v.videoWidth, height: v.videoHeight,
-                    time: v.currentTime, frames: v.getVideoPlaybackQuality().totalVideoFrames });
+                    time: v.currentTime, frames: v.getVideoPlaybackQuality().totalVideoFrames,
+                    paused: v.paused, ready: v.readyState, mediaError: v.error?.code || 0 });
             }
             for (let i = 0; i < w.frames.length; i++) read(w.frames[i]);
         } catch {}
@@ -100,17 +101,63 @@ async function measureVideo(player, timeout = 14_000) {
     }
 }
 
-async function observeProvider(tools, clickExpression) {
+async function selectNativeOption(processId, keySequence) {
+    if (!processId) throw Error('Native source selection requires the packaged app process');
+    const keys = { first: '{HOME}{ENTER}', second: '{HOME}{DOWN}{ENTER}', last: '{END}{ENTER}' }[keySequence];
+    assert.ok(keys);
+    await powershell(`
+        $ErrorActionPreference='Stop'
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        Add-Type -AssemblyName System.Windows.Forms
+        $form = [System.Windows.Automation.AutomationElement]::FromHandle((Get-Process -Id ${processId}).MainWindowHandle)
+        $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Provider player sources')
+        $until = (Get-Date).AddSeconds(8)
+        do {
+            $box = $form.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+            if ($box -and $box.Current.IsEnabled -and !$box.Current.IsOffscreen) { break }
+            Start-Sleep -Milliseconds 200
+        } while ((Get-Date) -lt $until)
+        $box.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('${keys}')
+    `);
+}
+
+async function observeProvider(tools, clickExpression, { viprow = false, existing = false } = {}) {
     let player;
     try {
-        ({ player } = await openPlayer(tools, clickExpression));
-        const playback = await measureVideo(player);
-        return { host: await player.evaluate('location.hostname'), ...playback };
+        if (existing) player = await tools.connect(t => t.id !== tools.guide.targetId && ['page','webview'].includes(t.type), 4000);
+        else ({ player } = await openPlayer(tools, clickExpression));
+        const playback = await measureVideo(player, viprow ? 8000 : 15_000);
+        const info = { host: await player.evaluate('location.hostname'), ...playback };
+        if (viprow) {
+            info.eventPath = await player.evaluate('location.pathname');
+            info.publishedOptions = await player.evaluate(String.raw`Array.from(document.querySelectorAll('.stream-links-menu .stream-dropdown-item[data-uri]'), b =>
+                b.getAttribute('data-uri')).filter(path => /^\/[a-z0-9-]+\/[a-z0-9-]+-online-stream-[0-9]+$/.test(path)).slice(0,25)`);
+            info.tried = [];
+            if (tools.processId) {
+                for (const [index, key] of ['first', 'second'].entries()) {
+                    if (!info.publishedOptions[index]) break;
+                    try {
+                        await selectNativeOption(tools.processId, key);
+                        await tools.waitFor(() => player.evaluate(`location.pathname === ${JSON.stringify(info.publishedOptions[index])}`),
+                            6000, 'published provider option to open');
+                        const sample = await measureVideo(player, 10_000);
+                        info.tried.push({ path: info.publishedOptions[index], ...sample });
+                        if (sample.progressed) { info.progressed = true; break; }
+                    } catch (err) { info.tried.push({ path: info.publishedOptions[index], error: err.message }); }
+                }
+            }
+        }
+        return info;
     } catch (error) {
         return { progressed: false, error: error.message };
     } finally {
         if (player) {
-            try { await tools.guide.evaluate("call('closeWebPlayer')"); } finally { player.close(); }
+            try {
+                await tools.guide.evaluate("call('closeWebPlayer')");
+                await tools.waitFor(async () => !(await tools.targets()).some(t => t.id === player.targetId), 6000, 'provider viewer cleanup');
+            } finally { player.close(); }
         }
     }
 }
@@ -133,22 +180,7 @@ async function verifyViprowPlayer(tools, fixture) {
         await player.send('Page.navigate', { url: base });
         await tools.waitFor(() => player.evaluate("document.title === 'SportsWave option fixture'"), 10_000, 'controlled VIPRow event page');
         if (tools.processId) {
-            await powershell(`
-                $ErrorActionPreference='Stop'
-                Add-Type -AssemblyName UIAutomationClient
-                Add-Type -AssemblyName UIAutomationTypes
-                Add-Type -AssemblyName System.Windows.Forms
-                $form = [System.Windows.Automation.AutomationElement]::FromHandle((Get-Process -Id ${tools.processId}).MainWindowHandle)
-                $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Provider player sources')
-                $until = (Get-Date).AddSeconds(8)
-                do {
-                    $box = $form.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
-                    if ($box -and $box.Current.IsEnabled -and !$box.Current.IsOffscreen) { break }
-                    Start-Sleep -Milliseconds 200
-                } while ((Get-Date) -lt $until)
-                $box.SetFocus()
-                [System.Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
-            `);
+            await selectNativeOption(tools.processId, 'last');
             await tools.waitFor(() => player.evaluate(`location.href === ${JSON.stringify(base + '-98')}`), 6000, 'published VIPRow option selected in the native toolbar');
         }
         await closePlayer(tools, player);

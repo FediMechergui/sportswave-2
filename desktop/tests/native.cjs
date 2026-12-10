@@ -115,7 +115,8 @@ async function testApp(cdp, fixture, seeded, processId) {
     assert.equal(await evaluate("$('player').open && $('playing').textContent"), title);
     const readVideo = () => evaluate(`({
         width: $('video').videoWidth, height: $('video').videoHeight, time: $('video').currentTime,
-        frames: $('video').getVideoPlaybackQuality().totalVideoFrames, status: $('playerstatus').textContent
+        frames: $('video').getVideoPlaybackQuality().totalVideoFrames, status: $('playerstatus').textContent,
+        ready: $('video').readyState, mediaError: $('video').error?.code || 0, nativeHls: $('video').canPlayType('application/vnd.apple.mpegurl')
     })`);
     async function advancingVideo(timeout) {
         const before = await waitFor(async () => {
@@ -175,6 +176,18 @@ async function testApp(cdp, fixture, seeded, processId) {
 
     // Published services can be offline or geoblocked. Record their independent observations.
     await clickTab('channels');
+    const published = await evaluate("Array.from(beinWatchPages.values(), page => ({id:page.id, name:page.name}))");
+    result.beinPlayback = [];
+    for (const channel of published) {
+        if (channel.id === 'freeshot-bein-1') {
+            result.beinPlayback.push({ ...channel, ...result.providerPlayer.live });
+            continue;
+        }
+        await search(channel.name);
+        const button = `Array.from(document.querySelectorAll('article.card')).find(card =>
+            card.querySelector('strong')?.textContent === ${JSON.stringify(channel.name)})?.querySelector('button')`;
+        result.beinPlayback.push({ ...channel, ...await observeProvider(overlayTools, button) });
+    }
     const sources = await evaluate("channels.filter(c => c.continuous && c.url).map(c => ({id: c.id, name: c.name}))");
     result.upstreamPlayback = [];
     for (const source of sources) {
@@ -183,7 +196,13 @@ async function testApp(cdp, fixture, seeded, processId) {
             await evaluate(`Array.from(document.querySelectorAll('article.card')).find(c => c.querySelector('strong')?.textContent === ${JSON.stringify(source.name)}).querySelector('button').click()`);
             result.upstreamPlayback.push({ ...source, ...await advancingVideo(12_000) });
         } catch (err) {
-            result.upstreamPlayback.push({ ...source, error: err.message, state: await readVideo() });
+            const observation = { ...source, error: err.message, state: await readVideo() };
+            if (source.id === 'bein-xtra-us') {
+                const manual = await evaluate("$('player').open && !$('officialplayer').hidden");
+                observation.officialViewer = await observeProvider(overlayTools, "$('officialplayer')", { existing: !manual });
+                observation.officialViewer.openedFrom = manual ? 'Official player control' : 'Automatic fallback';
+            }
+            result.upstreamPlayback.push(observation);
         } finally {
             await evaluate("call('closeWebPlayer')").catch(() => {});
             await evaluate("if ($('player').open) $('close').click()");
@@ -204,8 +223,16 @@ async function testApp(cdp, fixture, seeded, processId) {
                 example: example ? { title: [example.home, example.away].filter(Boolean).join(' v '), path: example.page } : null };
         })()`);
         if (result.guide.example) {
-            result.viprowPlayer = await observeProvider(overlayTools,
-                "Array.from(document.querySelectorAll('article.card .actions button')).find(b => /VIPRow/.test(b.textContent))");
+            await clickTab('live');
+            const viprowButtons = "Array.from(document.querySelectorAll('article.card .actions button')).filter(b => /VIPRow/.test(b.textContent))";
+            if (!await evaluate(`${viprowButtons}.length`)) await clickTab('schedule');
+            const count = Math.min(3, await evaluate(`${viprowButtons}.length`));
+            result.viprowPlayers = [];
+            for (let i = 0; i < count; i++) {
+                const observation = await observeProvider(overlayTools, `${viprowButtons}[${i}]`, { viprow: true });
+                result.viprowPlayers.push(observation);
+                if (observation.tried?.length && observation.progressed) break;
+            }
             const url = 'https://www.viprow.lc' + result.guide.example.path;
             const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
             result.guide.example.httpStatus = response.status;
