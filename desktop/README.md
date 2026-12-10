@@ -1,21 +1,21 @@
-# SportsWave for Windows — preview 0.1.0
+# SportsWave for Windows
 
-Portable Windows x64 application. This is a separate desktop implementation, not an Android APK wrapper. The self-contained executable includes .NET; Microsoft Edge WebView2 Runtime must be installed. Runtime installation: https://developer.microsoft.com/microsoft-edge/webview2/
+This portable Windows x64 app bundles .NET and uses the Microsoft Edge WebView2 Runtime. [Install WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-Includes selected-date ESPN calendars and scores for football, NBA, NFL, NHL, MLB, ATP tennis and F1; live-screen refresh every 30 seconds; team images supplied by ESPN; saved events; six bundled public sports-channel URLs; a labeled HLS sample; HTTPS HLS/progressive playback with fullscreen; JSON catalog import. Live data availability depends on ESPN; coverage is not exhaustive. F1 classification and Android provider adapters have not been ported.
+**The guide** combines ESPN scores, VIPRow schedules and imported matches for the selected local date. ESPN coverage includes football, NBA, WNBA, men’s and women’s college basketball, NFL, college football, NHL, MLB, ATP, WTA, F1, UFC, AFL and Six Nations rugby. Today’s scores refresh every 30 seconds while the guide is visible. Open events from the previous local day stay in the guide while their provider reports live play. Unavailable feeds are identified, and retained scores show their last update time.
 
-Import accepts an array of direct HTTPS sources or `{ "sources": [...], "events": [...] }`, compatible with `examples/catalog.json`. An imported event opens only the source identified by its exact `sourceId`. No channel is inferred from team names. Android resolver, custom-header, DRM and authenticated sources are rejected with an explicit explanation. DASH and external provider web-page playback are not included in this preview. Upstream failures and CORS restrictions can prevent a public source from playing.
+VIPRow’s live index refreshes every minute. The app discovers same-site sports sections through that index and refreshes their dated listings every ten minutes. “Open VIPRow event” opens the provider’s published event page in the default browser. The provider controls playback and regional availability. Fixtures with compatible squad qualifiers, the same two participants and kickoff times within five minutes share a row when the match is unambiguous. A provider schedule alone does not establish a live score.
 
-Data is stored under `%LOCALAPPDATA%\SportsWave\Desktop`, separate from Android. Import replaces the imported catalog; bundled channels remain available. Saved event IDs persist, and saved events are shown when present in the selected day's loaded schedule.
+**Continuous sports channels** include Bahrain Sports 1 and 2, Kuwait Sport and Sport 2, Jordan Sports, Oman Sport and Red Bull TV (Europe/MENA) in the desktop player. beIN SPORTS XTRA (US) opens its official broadcaster page. A separate HLS sample is available for player checks. An interrupted direct stream gets one reconnect attempt. When a match has multiple exact catalog broadcasts, the player can move to the next linked direct source. Retry playback restarts the sequence.
 
-Build with .NET SDK 10:
+**Catalog import** accepts direct HTTPS HLS/progressive sources as an array or an object with `sources` and `events`, as in `examples/catalog.json`. Event links use `sourceId` or explicit `broadcasts` references. Import replaces the imported catalog. DRM, custom headers, DASH and Android resolver playback require the Android app. Saved event IDs and imported data live under `%LOCALAPPDATA%\SportsWave\Desktop`.
+
+Build with .NET SDK 10 from the repository root.
 
 ```powershell
 dotnet publish desktop/SportsWave.csproj -c Release -r win-x64 --self-contained true -o artifacts/windows
 ```
 
-The application embeds its UI and hls.js 1.6.13 (Apache-2.0, see `HLS-LICENSE`) inside the EXE. It uses WebView2 1.0.4314.35. The executable is currently unsigned.
+The executable embeds its WebView UI and hls.js 1.6.13 (Apache-2.0, see `HLS-LICENSE`). It uses WebView2 1.0.4314.35 and is currently unsigned.
 
-Verified on Windows on 30 October 2026: packaged EXE launched; real ESPN requests returned 152 events without feed errors for that date; seven channel/sample rows loaded; the labeled HLS sample decoded 1280/1920-pixel video with playback advancing from 9.52 to 13.53 seconds; fullscreen entered and exited. Additional short native-player probes decoded advancing video on Bahrain Sports 1 and 2, Kuwait Sport, Jordan Sports and Oman Sport. Kuwait Sport 2 decoded a frame but did not advance during the two-second comparison; its live reliability is unverified. These are short observations, not long-running availability guarantees. Separate mocked-bridge UI checks passed schedule, live, saved, import and search without JavaScript errors.
-
-UI regression check (run from repository root after installing the `desktop/package.json` development dependency): `node desktop/tests/ui.cjs`. This uses Playwright's installed Chromium. `desktop/tests/native.cjs` checks a running desktop app launched with the test-only environment variable `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9227`. Normal application launches expose no debugging port. Test outputs go to ignored `artifacts/`.
+Run `node desktop/tests/ui.cjs` with the development dependency in `desktop/package.json` installed. Set `CHROMIUM_PATH` to use a locally installed Chromium. The mocked WebView bridge exercises merged schedules, event link routing, data refresh races, saves, filtering, catalog import and player failover. For the Windows-native check, launch the app with the test-only environment variable `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9227` and run `node desktop/tests/native.cjs`.

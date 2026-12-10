@@ -4,48 +4,93 @@
     "name": "Bahrain Sports 1",
     "sport": "Multi-sport",
     "url": "https://5c7b683162943.streamlock.net/live/ngrp:sportsone_all/playlist.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "catalogCategory": "Continuous sports channels",
+    "provider": "Bahrain",
+    "channelId": "8093614024085928711",
+    "continuous": true
   },
   {
     "id": "yacine-8093614024087628142",
     "name": "Bahrain Sports 2",
     "sport": "Multi-sport",
     "url": "https://5c7b683162943.streamlock.net/live/ngrp:bahrainsportstwo_all/playlist.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "catalogCategory": "Continuous sports channels",
+    "provider": "Bahrain",
+    "channelId": "8093614024087628142",
+    "continuous": true
   },
   {
     "id": "yacine-8093614024090866910",
     "name": "Kuwait Sport",
     "sport": "Multi-sport",
     "url": "https://kwtspta.cdn.mangomolo.com/sp/smil:sp.stream.smil/chunklist.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "catalogCategory": "Continuous sports channels",
+    "provider": "Kuwait",
+    "channelId": "8093614024090866910",
+    "continuous": true
   },
   {
     "id": "yacine-8093614024091471159",
     "name": "Kuwait Sport 2",
     "sport": "Multi-sport",
     "url": "https://kwtsplta.cdn.mangomolo.com/spl/smil:spl.stream.smil/chunklist.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "catalogCategory": "Continuous sports channels",
+    "provider": "Kuwait",
+    "channelId": "8093614024091471159",
+    "continuous": true
   },
   {
     "id": "yacine-8093614023844642330",
     "name": "Jordan Sports",
     "sport": "Multi-sport",
     "url": "https://jrtv-live.ercdn.net/jordansporthd/jordansporthd.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "catalogCategory": "Continuous sports channels",
+    "provider": "Jordan",
+    "channelId": "8093614023844642330",
+    "continuous": true
   },
   {
     "id": "yacine-8093614023881577308",
     "name": "Oman Sport",
     "sport": "Multi-sport",
     "url": "https://partneta.cdn.mgmlcdn.com/omsport/smil:omsport.stream.smil/chunklist.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "catalogCategory": "Continuous sports channels",
+    "provider": "Oman",
+    "channelId": "8093614023881577308",
+    "continuous": true
+  },
+  {
+    "id": "bein-xtra-us",
+    "name": "beIN SPORTS XTRA (US)",
+    "sport": "Multi-sport",
+    "provider": "beIN US",
+    "channelId": "bein-xtra-us",
+    "catalogCategory": "Continuous sports channels",
+    "broadcasterPage": true
+  },
+  {
+    "id": "redbull-live",
+    "name": "Red Bull TV (Europe / MENA)",
+    "sport": "Multi-sport",
+    "provider": "Red Bull TV",
+    "channelId": "redbull-tv",
+    "catalogCategory": "Continuous sports channels",
+    "mime": "application/x-mpegURL",
+    "url": "https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8",
+    "continuous": true
   },
   {
     "id": "sample-hls",
     "name": "HLS playback test (not live sports)",
     "sport": "Other",
     "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-    "mime": "application/x-mpegURL"
+    "mime": "application/x-mpegURL",
+    "demo": true
   }
 ]

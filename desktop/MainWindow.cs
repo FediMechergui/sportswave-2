@@ -1,6 +1,8 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Reflection;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 
 namespace SportsWave;
@@ -9,7 +11,10 @@ public class MainWindow : Form
 {
     readonly WebView2 browser = new() { Dock = DockStyle.Fill };
     readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SportsWave", "Desktop");
-    static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    static readonly HttpClient http = new(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, MaxConnectionsPerServer = 8 }) { Timeout = TimeSpan.FromSeconds(20) };
+    static readonly HttpClient viprow = new(new HttpClientHandler {
+        AllowAutoRedirect = false, AutomaticDecompression = System.Net.DecompressionMethods.All
+    }) { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 4_000_000 };
     public MainWindow()
     {
         Text = "SportsWave • Windows preview"; Width = 1240; Height = 850; MinimumSize = new Size(800, 600);
@@ -42,6 +47,9 @@ public class MainWindow : Form
                 var id = m.GetProperty("id").GetInt32(); var action = m.GetProperty("action").GetString();
                 object? result = action switch {
                     "schedule" => await Schedule(m.GetProperty("date").GetString()!),
+                    "viprowListings" => await ViprowListings(m.GetProperty("path").GetString()!),
+                    "openBeinXtra" => OpenBrowser("https://www.beinsportsxtra.com/beinsportsxtra"),
+                    "openViprowEvent" => OpenViprowEvent(m.GetProperty("path").GetString()!),
                     "load" => File.Exists(Path.Combine(data, "catalog.json")) ? JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(Path.Combine(data, "catalog.json"))) : null,
                     "import" => Import(),
                     _ => throw new InvalidOperationException("Unknown command")
@@ -77,17 +85,53 @@ public class MainWindow : Form
         File.WriteAllText(Path.Combine(data, "catalog.json"), text);
         return root.Clone();
     }
+    static Task<string> ViprowListings(string path)
+    {
+        if (path != "/sports-live-now" && !Regex.IsMatch(path, @"\A/sports-[a-z-]{1,50}-online\z"))
+            throw new ArgumentException("Unknown VIPRow section.");
+        return viprow.GetStringAsync("https://www.viprow.lc" + path);
+    }
+
+    static object? OpenViprowEvent(string path)
+    {
+        if (!Regex.IsMatch(path, @"\A/[a-z0-9-]{1,100}/[a-z0-9-]{1,300}-online-stream\z"))
+            throw new ArgumentException("Invalid VIPRow event link.");
+        return OpenBrowser("https://www.viprow.lc" + path);
+    }
+
+    static object? OpenBrowser(string url)
+    {
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        return null;
+    }
+
     static async Task<object> Schedule(string date)
     {
         var day = DateOnly.ParseExact(date, "yyyy-MM-dd");
-        var feeds = new[] { ("soccer/all", "Football"), ("basketball/nba", "Basketball"), ("football/nfl", "American football"), ("hockey/nhl", "Ice hockey"), ("baseball/mlb", "Baseball"), ("tennis/atp", "Tennis"), ("racing/f1", "Motorsport") };
-        var results = await Task.WhenAll(feeds.Select(async feed => {
+        var feeds = new[] {
+            ("soccer/all", "Football"), ("basketball/nba", "Basketball"), ("basketball/wnba", "Basketball"),
+            ("basketball/mens-college-basketball", "Basketball"), ("basketball/womens-college-basketball", "Basketball"),
+            ("football/nfl", "American football"), ("football/college-football", "American football"),
+            ("hockey/nhl", "Ice hockey"), ("baseball/mlb", "Baseball"), ("rugby/180659", "Rugby"),
+            ("australian-football/afl", "Aussie rules"), ("tennis/atp", "Tennis"), ("tennis/wta", "Tennis"),
+            ("racing/f1", "Motorsport"), ("mma/ufc", "Combat")
+        };
+        // ESPN scores are dated by league day. Query the Eastern dates that overlap
+        // the user's local day, then filter individual start times in the guide.
+        var eastern = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+        DateOnly EasternDate(DateTime local) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(local, eastern));
+        var first = EasternDate(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
+        var dates = new HashSet<DateOnly> { day, first, EasternDate(day.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Local)) };
+        if (day == DateOnly.FromDateTime(DateTime.Now)) dates.Add(first.AddDays(-1));
+        var requests = from feed in feeds from dateKey in dates select (feed, dateKey);
+        var results = await Task.WhenAll(requests.Select(async request => {
+            var (feed, dateKey) = request;
             try {
-                var json = await http.GetStringAsync($"https://site.api.espn.com/apis/site/v2/sports/{feed.Item1}/scoreboard?dates={day:yyyyMMdd}&limit=1000");
+                var json = await http.GetStringAsync($"https://site.api.espn.com/apis/site/v2/sports/{feed.Item1}/scoreboard?dates={dateKey:yyyyMMdd}&limit=1000");
                 using var doc = JsonDocument.Parse(json);
-                return (sport: feed.Item2, events: doc.RootElement.GetProperty("events").Clone(), error: "");
-            } catch (Exception) { return (sport: feed.Item2, events: JsonSerializer.SerializeToElement(Array.Empty<object>()), error: feed.Item2); }
+                return (route: feed.Item1, sport: feed.Item2, events: doc.RootElement.GetProperty("events").Clone(), error: "");
+            } catch (Exception) { return (route: feed.Item1, sport: feed.Item2, events: JsonSerializer.SerializeToElement(Array.Empty<object>()), error: feed.Item1); }
         }));
-        return new { feeds = results.Select(r => new { sport = r.sport, events = r.events }), errors = results.Where(r => r.error != "").Select(r => r.error), fetchedAt = DateTimeOffset.UtcNow };
+        return new { feeds = results.Select(r => new { route = r.route, sport = r.sport, events = r.events }), errors = results.Where(r => r.error != "").Select(r => r.error).Distinct(), fetchedAt = DateTimeOffset.UtcNow };
     }
 }
