@@ -327,9 +327,7 @@ class WebPlaybackActivity: Activity() {
             override fun shouldInterceptRequest(v: WebView,r: WebResourceRequest): WebResourceResponse? {
                 val url = r.url.toString()
                 val allowed = if (site != null) {
-                    val dest = destination(r)
-                    if (r.isForMainFrame || dest in setOf("iframe","frame","document"))
-                        site.allowsNavigation(url, r.isForMainFrame) else site.allowsResource(url)
+                    site.allowsRequest(url, r.method, r.isForMainFrame, r.requestHeaders)
                 } else if(r.isForMainFrame) WebProviders.allowsPlayerNavigation(entry,url,true) else WebProviders.allowsPlayerResource(entry,url)
                 if(!allowed && blocked.add(r.url.host.orEmpty()) && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) android.util.Log.i("SportsWaveWeb","Blocked host=${r.url.host} main=${r.isForMainFrame}")
                 return if(allowed) null else emptyResponse()

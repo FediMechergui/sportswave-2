@@ -59,6 +59,30 @@ class WatchSitePolicy private constructor(
     }
     private fun viprowChild(u: URI): Boolean = u.host == "ninguno.cc" && viprowFramePath.matches(u.rawPath)
 
+    fun allowsRequest(url: String, method: String, mainFrame: Boolean, headers: Map<String, String>): Boolean {
+        fun header(name: String) = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        val destination = header("Sec-Fetch-Dest")
+        val document = mainFrame || destination in setOf("document", "frame", "iframe")
+        if (kind == Kind.FREESHOT && method != "GET" && method != "HEAD") {
+            if (document || method != "POST" || url != "https://wideiptv.top/api/refresh_token.php") return false
+            // The original player owns renewal. Only its same-origin data request belongs here.
+            val playerOrigin = "https://wideiptv.top"
+            val origin = header("Origin")
+            val referer = header("Referer")
+            val site = header("Sec-Fetch-Site")
+            if (origin != null && origin != playerOrigin || site != null && site != "same-origin") return false
+            if (referer != null && referer != playerOrigin + freePlayer && referer != "$playerOrigin/") return false
+            val sameOrigin = origin == playerOrigin || referer == playerOrigin + freePlayer || site == "same-origin"
+            val dataRequest = if (destination != null) destination == "empty" else {
+                // Older WebViews expose Accept even when Fetch Metadata is unavailable.
+                val accept = header("Accept").orEmpty()
+                !accept.contains("html", ignoreCase = true) && (accept == "*/*" || accept.contains("application/json", ignoreCase = true))
+            }
+            return sameOrigin && dataRequest
+        }
+        return if (document) allowsNavigation(url, mainFrame) else allowsResource(url)
+    }
+
     fun allowsNavigation(url: String, mainFrame: Boolean): Boolean {
         val u = checked(url) ?: return false
         if (mainFrame) {

@@ -109,7 +109,7 @@ internal sealed class ProviderPlayer : UserControl
         core.FrameCreated += (_, e) => ObserveFrame(e.Frame);
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, e) => {
-            if (!watch.AllowsResource(e.Request.Uri, e.ResourceContext))
+            if (!watch.AllowsResource(e))
                 e.Response = environment.CreateWebResourceResponse(null, 403, "Blocked", "Content-Type: text/plain\r\nCache-Control: no-store");
         };
         core.DOMContentLoaded += async (_, _) => await ReadOptions();

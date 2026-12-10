@@ -70,19 +70,46 @@ internal sealed record ProviderWatch(WatchProvider Provider, string Title, Uri E
         };
     }
 
-    internal bool AllowsResource(string value, CoreWebView2WebResourceContext context)
+    internal bool AllowsRenewal(string url, string method, CoreWebView2WebResourceContext context,
+        CoreWebView2WebResourceRequestSourceKinds sourceKind, string from, string referrer, string site)
     {
+        const string origin = "https://wideiptv.top";
+        if (Provider != WatchProvider.FreeShot || url != origin + "/api/refresh_token.php" || method != "POST"
+            || sourceKind != CoreWebView2WebResourceRequestSourceKinds.Document
+            || context is not (CoreWebView2WebResourceContext.Fetch or CoreWebView2WebResourceContext.XmlHttpRequest)) return false;
+        if ((from.Length > 0 && from != origin) || (site.Length > 0 && site != "same-origin")) return false;
+        if (referrer.Length > 0) {
+            if (!Uri.TryCreate(referrer, UriKind.Absolute, out var uri) || !IsHttps(uri) || uri.IdnHost != "wideiptv.top") return false;
+            if (uri.AbsolutePath != "/") return uri.AbsolutePath == "/player/" + PlayerId;
+        }
+        // Some referrer policies omit the path. This session admits exactly one wideiptv.top player frame.
+        return from == origin || site == "same-origin";
+    }
+
+    internal bool AllowsResource(CoreWebView2WebResourceRequestedEventArgs request)
+    {
+        var value = request.Request.Uri;
+        var context = request.ResourceContext;
         if (context == CoreWebView2WebResourceContext.Document)
             return AllowsTop(value) || AllowsFrame(value);
         if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
             return context is CoreWebView2WebResourceContext.Image or CoreWebView2WebResourceContext.Font;
-        if (value.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)) value = value[5..];
+        bool blob = value.StartsWith("blob:", StringComparison.OrdinalIgnoreCase);
+        if (blob) value = value[5..];
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || !IsHttps(uri)) return false;
         var host = uri.IdnHost;
         var path = uri.AbsolutePath;
+        if (path == "/api/refresh_token.php") {
+            // Read browser origin metadata only. The provider creates and consumes its own session.
+            var headers = request.Request.Headers;
+            string Header(string name) => headers.Contains(name) ? headers.GetHeader(name) : "";
+            return AllowsRenewal(request.Request.Uri, request.Request.Method, context, request.RequestedSourceKind,
+                Header("Origin"), Header("Referer"), Header("Sec-Fetch-Site"));
+        }
+        if (Provider == WatchProvider.FreeShot && request.Request.Method is not ("GET" or "HEAD")) return false;
         return Provider switch {
             WatchProvider.FreeShot => (host == "freeshot.live" && (path.StartsWith("/site_assets/", StringComparison.Ordinal) || path == EmbedPath))
-                || host == "wideiptv.top" || (host == "cdn.jsdelivr.net" && path.StartsWith("/npm/hls.js", StringComparison.Ordinal))
+                || (blob && host == "wideiptv.top") || (host == "cdn.jsdelivr.net" && path.StartsWith("/npm/hls.js", StringComparison.Ordinal))
                 || host == "cdn.tailwindcss.com" || (host == "cdn.hdm1.net" && path.StartsWith("/" + PlayerId + "/", StringComparison.Ordinal)),
             WatchProvider.BeinXtra => host == Entry.IdnHost || InDomain(host, "vimeo.com") || InDomain(host, "vimeocdn.com")
                 || InDomain(host, "akamaized.net") || InDomain(host, "bein.com") || InDomain(host, "beinsports.com"),

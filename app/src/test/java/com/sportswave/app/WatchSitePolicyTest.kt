@@ -38,6 +38,30 @@ class WatchSitePolicyTest {
         assertFalse(p.allowsResource("https://cdn.hdm1.net/beINAR/segment.ts"))
     }
 
+    @Test fun originalPlayerCanRenewItsOwnStreamWithoutOpeningTheApiAsAPage() {
+        val p = WebProviders.sitePolicy(channel)!!
+        val api = "https://wideiptv.top/api/refresh_token.php"
+        val headers = mapOf("origin" to "https://wideiptv.top", "Referer" to "https://wideiptv.top/player/beINAR",
+            "Sec-Fetch-Dest" to "empty", "Sec-Fetch-Site" to "same-origin")
+        assertTrue(p.allowsRequest(api, "POST", false, headers))
+        assertTrue(p.allowsRequest(api, "POST", false, mapOf("Referer" to "https://wideiptv.top/player/beINAR", "Accept" to "*/*")))
+        assertFalse(p.allowsRequest(api, "POST", false, mapOf("Accept" to "*/*")))
+        assertFalse(p.allowsRequest(api, "POST", true, headers))
+        assertFalse(p.allowsRequest(api, "POST", false, headers + ("Sec-Fetch-Dest" to "iframe")))
+        assertFalse(p.allowsRequest(api, "POST", false, headers + ("Referer" to "https://wideiptv.top/player/beINAR2")))
+        assertFalse(p.allowsRequest(api, "POST", false, headers + ("origin" to "https://other.example")))
+        assertFalse(p.allowsRequest(api, "GET", false, headers))
+        assertFalse(p.allowsRequest(api, "PUT", false, headers))
+        assertFalse(p.allowsRequest("$api?other=1", "POST", false, headers))
+        assertFalse(p.allowsRequest(api.replace("https:", "http:"), "POST", false, headers))
+        assertFalse(p.allowsRequest(api.replace("refresh_token", "other"), "POST", false, headers))
+        assertFalse(p.allowsRequest(channel.url, "POST", true, headers))
+        assertFalse(p.allowsNavigation(api, false))
+        assertFalse(WebProviders.validPage(WatchPage("direct", api)))
+        val viprow = WebProviders.sitePolicy(WatchPage(ViprowGuide.eventProvider, eventUrl))!!
+        assertFalse(viprow.allowsRequest(api, "POST", false, headers))
+    }
+
     @Test fun viprowKeepsManualServerNavigationInsideTheSelectedFixture() {
         val p=WebProviders.sitePolicy(WatchPage(ViprowGuide.eventProvider,eventUrl))!!
         assertTrue(p.allowsNavigation(eventUrl, true))
