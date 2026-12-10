@@ -91,7 +91,10 @@ object WebProviders {
         return (0 until rows.length()).map { val o=rows.getJSONObject(it); WatchPage(o.getString("provider"),o.getString("url"),o.optString("eventId"),o.optString("label")).also { p -> require(validPage(p)) { "Unsupported web provider page." } } }.distinct()
     }
     val channels=listOf(
-        Source("snrt-arryadia-web","Arryadia · SNRT","Multi-sport","https://snrt.player.easybroadcast.io/events/73_arryadia_k2tgcj0",provider="SNRT",integration="web",catalogCategory="Broadcaster web players"),
+        Source("snrt-arryadia-web","Arryadia · SNRT","Multi-sport","https://snrt.player.easybroadcast.io/events/73_arryadia_k2tgcj0",provider="SNRT",integration="web",catalogCategory="Broadcaster web players")
+    )
+    // Older imported or saved broadcasts can still refer to these IDs explicitly.
+    val legacyChannels=listOf(
         Source("daddy-bein9-candidate","beIN SPORTS 9 · Web candidate","Multi-sport","https://thedaddy.li/watch.php?id=99",provider="DaddyLive candidate",integration="web",catalogCategory="Web candidates · Programme unverified"),
         Source("daddy-xtra-candidate","beIN XTRA · Web candidate","Multi-sport","https://thedaddy.li/watch.php?id=100",provider="DaddyLive candidate",integration="web",catalogCategory="Web candidates · Language and number unverified")
     )

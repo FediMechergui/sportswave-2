@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private val muted = Color.rgb(151, 160, 174)
     private val red = Color.rgb(255, 77, 67)
     private lateinit var store: Store
+    private val beinPages by lazy { BeinChannelPages.load(this) }
     private lateinit var body: LinearLayout
     private lateinit var nav: LinearLayout
     private var tab = "Discover"
@@ -373,10 +374,15 @@ class MainActivity : Activity() {
     private fun eventRow(event: Event) {
         val matches=BroadcastRouting.matches(event,renderSources)
         val official = OfficialCoverage.links(this, event)
+        val channelPages = beinPages.forEvent(event, matches)
         val phase=EventSchedule.phase(event)
-        val watchable=!event.demo && phase==AiringPhase.AIRING && (official.isNotEmpty() || matches.isNotEmpty() || event.watchPages.isNotEmpty())
-        val externalOnly = matches.isEmpty() && event.watchPages.isNotEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider }
-        val action = if (externalOnly) "Open event page" else "Watch now"
+        val watchable=!event.demo && phase==AiringPhase.AIRING && (official.isNotEmpty() || matches.isNotEmpty() || event.watchPages.isNotEmpty() || channelPages.isNotEmpty())
+        val externalOnly = matches.isEmpty() && official.isEmpty() && channelPages.isEmpty() && event.watchPages.isNotEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider }
+        val action = when {
+            externalOnly -> "Open event page"
+            channelPages.isNotEmpty() && matches.isEmpty() && official.isEmpty() && event.watchPages.isEmpty() -> "Open channel page"
+            else -> "Watch now"
+        }
         val card=column().apply {
             background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),shape(panel,15),null)
             setPadding(dp(16),dp(14),dp(12),dp(14)); isClickable=true; isFocusable=true
@@ -412,7 +418,7 @@ class MainActivity : Activity() {
             space(card,8)
         }
         card.addView(text(event.competition,11,muted)); space(card,10)
-        val names=(official.map { it.label } + ChannelCatalog.unique(matches).map { it.name }+event.watchPages.map { it.label.ifBlank { it.provider } }).distinct()
+        val names=(official.map { it.label } + ChannelCatalog.unique(matches).map { it.name }+event.watchPages.map { it.label.ifBlank { it.provider } } + channelPages.map { it.label }).distinct()
         val label = when {
             official.isNotEmpty() -> "Official coverage · ${official.first().label}"
             externalOnly && watchable -> "Open VIPRow event page"
@@ -426,7 +432,7 @@ class MainActivity : Activity() {
     }
     private fun openEvent(event:Event) {
         val matches=BroadcastRouting.matches(event,store.all())
-        if(!event.demo && EventSchedule.phase(event)==AiringPhase.AIRING && (matches.isNotEmpty() || event.watchPages.isNotEmpty() || OfficialCoverage.links(this,event).isNotEmpty())) chooseEventPlayback(event,matches)
+        if(!event.demo && EventSchedule.phase(event)==AiringPhase.AIRING && (matches.isNotEmpty() || event.watchPages.isNotEmpty() || OfficialCoverage.links(this,event).isNotEmpty() || beinPages.forEvent(event,matches).isNotEmpty())) chooseEventPlayback(event,matches)
         else eventDetail(event)
     }
     private fun eventAlternatives(matches: List<Source>): List<Source> {
@@ -442,38 +448,34 @@ class MainActivity : Activity() {
         val pages = (event.watchPages + webChannels.map { WatchPage("direct", it.url, label=it.name) })
             .distinctBy { Triple(it.provider, it.url, it.eventId) }
         val title = listOf(event.home, event.away).filter(String::isNotBlank).joinToString(" vs ")
-        fun open(index: Int) {
-            if (index < official.size) {
-                openCoverage(official[index])
-                return
-            }
-            val providerIndex = index - official.size
-            if (providerIndex < native.size) {
-                play(native[providerIndex], eventAlternatives(nativeChannels), event)
-                return
-            }
-            val page = pages[providerIndex - native.size]
-            val remaining = pages - page
-            val offerAlternatives = !WebProviders.opensInBrowser(page) && (official.isNotEmpty() || remaining.isNotEmpty() || native.isNotEmpty())
-            remainingPlaybackOptions = if (offerAlternatives) event.copy(watchPages=remaining) else null
-            WebPlaybackActivity.open(this, page, title, otherEventOptions=offerAlternatives)
+        val channelPages = beinPages.forEvent(event, matches)
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        for (link in official) options.add(link.label to { openInBrowser(link.url) })
+        for (channel in native) options.add("Channel · ${channel.name}" to { play(channel, eventAlternatives(nativeChannels), event) })
+        for (page in pages) {
+            val label = page.label.ifBlank { page.provider }
+            options.add((if (WebProviders.opensInBrowser(page)) label else "Web player · $label") to {
+                val remaining = pages - page
+                val offerAlternatives = !WebProviders.opensInBrowser(page) &&
+                    (official.isNotEmpty() || remaining.isNotEmpty() || native.isNotEmpty() || channelPages.isNotEmpty())
+                remainingPlaybackOptions = if (offerAlternatives) event.copy(watchPages=remaining) else null
+                WebPlaybackActivity.open(this, page, title, otherEventOptions=offerAlternatives)
+            })
         }
-        val labels = official.map { it.label } + native.map { "Channel · ${it.name}" } + pages.map {
-            if (WebProviders.opensInBrowser(it)) it.label.ifBlank { it.provider } else "Web player · ${it.label.ifBlank { it.provider }}"
-        }
-        if (labels.isEmpty()) {
+        for (page in channelPages) options.add("${page.label} · Open ${page.provider} in browser" to { openInBrowser(page.url) })
+        if (options.isEmpty()) {
             Toast.makeText(this, "No other viewing options are listed for this event.", Toast.LENGTH_LONG).show()
             return
         }
-        if (labels.size == 1 && !showChooser) open(0)
+        if (options.size == 1 && !showChooser) options.single().second()
         else AlertDialog.Builder(this).setTitle("Choose this event's provider")
-            .setItems(labels.toTypedArray()) { _, i -> open(i) }.setNegativeButton("Cancel", null).show()
+            .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }.setNegativeButton("Cancel", null).show()
     }
-    private fun openCoverage(link: OfficialCoverageLink) {
+    private fun openInBrowser(url: String) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: android.content.ActivityNotFoundException) {
-            Toast.makeText(this, "A web browser is required to open the broadcaster's site.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Install a web browser to open this page.", Toast.LENGTH_LONG).show()
         }
     }
     private fun eventDetail(event: Event) {
@@ -483,7 +485,8 @@ class MainActivity : Activity() {
         content.addView(text(event.competition,13,muted)); space(content,8)
         content.addView(text(event.kickoff(today).format(DateTimeFormatter.ofPattern("EEE d MMM · HH:mm z")),13,muted)); space(content,12)
         val matches=BroadcastRouting.matches(event,store.all()); val phase=EventSchedule.phase(event)
-        val message=when { event.demo -> "Illustrative event. Player tests are separate videos."; phase==AiringPhase.UPCOMING -> "Starts at ${event.kickoff(today).format(timeFormat)}. Open this event when the broadcast begins."; phase==AiringPhase.ENDED -> "This broadcast window has ended."; event.watchPages.isNotEmpty() -> "Published web providers: ${event.watchPages.joinToString { it.label.ifBlank { it.provider } }}. Player and programme availability may vary."; matches.isEmpty() -> if(event.broadcasts.isEmpty()) "The broadcaster has not listed a channel for this event." else "The listed channel is not available in your channel catalog. Refresh Channels to check again."; else -> "Watch on ${ChannelCatalog.unique(matches).joinToString { it.name }}." }
+        val channelPages = beinPages.forEvent(event, matches)
+        val message=when { event.demo -> "Illustrative event. Player tests are separate videos."; phase==AiringPhase.UPCOMING -> "Starts at ${event.kickoff(today).format(timeFormat)}. Open this event when the broadcast begins."; phase==AiringPhase.ENDED -> "This broadcast window has ended."; event.watchPages.isNotEmpty() -> "Published web providers: ${event.watchPages.joinToString { it.label.ifBlank { it.provider } }}. Player and programme availability may vary."; channelPages.isNotEmpty() -> "Channel pages: ${channelPages.joinToString { it.label }}."; matches.isEmpty() -> if(event.broadcasts.isEmpty()) "The broadcaster has not listed a channel for this event." else "The listed channel is not available in your channel catalog. Refresh Channels to check again."; else -> "Watch on ${ChannelCatalog.unique(matches).joinToString { it.name }}." }
         content.addView(text(message,13,muted)); space(content,12)
         if(event.listingSource.isNotBlank()) content.addView(text("Listing: ${event.listingSource}",11,muted))
         if(event.description.isNotBlank() && event.description!=event.home) { space(content,10); content.addView(text(event.description,12,muted)) }
@@ -491,11 +494,15 @@ class MainActivity : Activity() {
         val dialog=AlertDialog.Builder(this).setView(scroll).setNegativeButton("Close",null).create()
         OfficialCoverage.links(this, event).forEach { link ->
             space(content, 8)
-            content.addView(button(link.label) { dialog.dismiss(); openCoverage(link) })
+            content.addView(button(link.label) { dialog.dismiss(); openInBrowser(link.url) })
         }
-        if(!event.demo && phase==AiringPhase.AIRING && (matches.isNotEmpty() || event.watchPages.isNotEmpty())) {
-            val externalOnly = matches.isEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider }
-            space(content,18); content.addView(button(if (externalOnly) "Open VIPRow event page" else "Watch now",true) { dialog.dismiss(); chooseEventPlayback(event,matches) })
+        if(!event.demo && phase==AiringPhase.AIRING && (matches.isNotEmpty() || event.watchPages.isNotEmpty() || channelPages.isNotEmpty())) {
+            val action = when {
+                matches.isEmpty() && event.watchPages.isEmpty() -> "Open channel page"
+                matches.isEmpty() && channelPages.isEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider } -> "Open VIPRow event page"
+                else -> "Watch now"
+            }
+            space(content,18); content.addView(button(action,true) { dialog.dismiss(); chooseEventPlayback(event,matches) })
         } else if (!event.demo && phase == AiringPhase.UPCOMING) {
             event.watchPages.firstOrNull { it.provider == ViprowGuide.eventProvider }?.let { listing ->
                 space(content, 18)
@@ -522,6 +529,13 @@ class MainActivity : Activity() {
             section("Continuous sports channels")
             padded(body, text("Open a channel at any time. Programming and availability vary by region.", 12, muted), bottom=12)
             continuous.forEach { sourceRow(it) }
+        }
+        val channelPages = beinPages.pages.filter { (it.label + " " + it.provider).contains(query.trim(), true) }
+        if (channelPages.isNotEmpty()) {
+            section("beIN channel pages")
+            for (page in channelPages) {
+                padded(body, button("${page.label}\nOpen ${page.provider} in browser") { openInBrowser(page.url) }, bottom=8)
+            }
         }
         if (others.isNotEmpty()) {
             section("Other included channels")
@@ -557,8 +571,20 @@ class MainActivity : Activity() {
             samples.forEach { sourceRow(it) }
         }
     }
+    private fun openChannel(source: Source) {
+        val variants = if (source.integration == "yacine") ChannelCatalog.alternatives(source, store.providerSources()) else listOf(source)
+        val pages = beinPages.forSource(source)
+        if (pages.isEmpty()) {
+            play(source, variants)
+            return
+        }
+        val labels = listOf("Play in SportsWave") + pages.map { "Open ${it.provider} in browser" }
+        AlertDialog.Builder(this).setTitle(source.name).setItems(labels.toTypedArray()) { _, index ->
+            if (index == 0) play(source, variants) else openInBrowser(pages[index - 1].url)
+        }.setNegativeButton("Cancel", null).show()
+    }
     private fun sourceRow(source: Source) {
-        val card = row().apply { background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),shape(panel,13),null); setPadding(dp(14),dp(12),dp(10),dp(12)); minimumHeight=dp(58); isFocusable=true; setOnClickListener { play(source,if(source.integration=="yacine") ChannelCatalog.alternatives(source,store.providerSources()) else listOf(source)) } }
+        val card = row().apply { background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),shape(panel,13),null); setPadding(dp(14),dp(12),dp(10),dp(12)); minimumHeight=dp(58); isFocusable=true; setOnClickListener { openChannel(source) } }
         if(source.logoUrl.isNotBlank()) card.addView(crest(source.logoUrl,source.name).apply { contentDescription="${source.name} logo" },LinearLayout.LayoutParams(dp(34),dp(34)).apply { marginEnd=dp(8) })
         else card.addView(NavigationIcon(this,"Channels",red),LinearLayout.LayoutParams(dp(28),dp(28)).apply { marginEnd=dp(14) })
         val info=column(); info.addView(text(source.name,14,Color.WHITE,true)); space(info,4)

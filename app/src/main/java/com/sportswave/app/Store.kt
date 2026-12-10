@@ -38,7 +38,7 @@ class Store(context: Context, preferenceName: String = "sportswave") {
     }
     fun isEventSaved(event:Event):Boolean = event.id in saved() || savedEvents().any { it.id in saved() && sameSavedEvent(event,it) }
     fun custom(): List<Source> = runCatching { parse(prefs.getString("sources", "[]")!!) }.getOrDefault(emptyList())
-    fun all(): List<Source> = (custom() + providerSources() + Catalog.channels + Catalog.samples).distinctBy { it.id }
+    fun all(): List<Source> = (custom() + providerSources() + Catalog.channels + Catalog.samples + WebProviders.legacyChannels).distinctBy { it.id }
     fun providerEndpoint(): String = YacineApi.canonicalEndpoint(prefs.getString("yacine_endpoint",YacineApi.DEFAULT_ENDPOINT)!!)
     @Synchronized fun setProviderEndpoint(value: String) {
         require(YacineApi.validEndpoint(value))

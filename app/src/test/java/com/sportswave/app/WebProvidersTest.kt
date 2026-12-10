@@ -29,9 +29,11 @@ class WebProvidersTest {
         assertFalse(WebProviders.validPage(page.copy(eventId="../123")))
     }
     @Test fun candidatesCannotAutomaticallyReplaceGuideBroadcasts() {
-        val candidate=WebProviders.channels.first { it.id=="daddy-bein9-candidate" }
+        val candidate=WebProviders.legacyChannels.single { it.id=="daddy-bein9-candidate" }
+        assertTrue(Catalog.channels.none { it.id==candidate.id })
         val event=Catalog.events.first().copy(broadcasts=listOf(Broadcast(provider="beIN",channelName="beIN SPORTS 9")))
         assertTrue(BroadcastRouting.matches(event,listOf(candidate)).isEmpty())
+        assertEquals(listOf(candidate),BroadcastRouting.matches(event.copy(sourceId=candidate.id),listOf(candidate)))
     }
     @Test fun onlyTerminalResponsesFromReviewedPlayerDocumentsTriggerFailover() {
         val child = "https://thedaddy.li/stream/stream-318.php"
