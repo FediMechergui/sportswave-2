@@ -1,0 +1,55 @@
+name: Windows playback
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/assets/official-coverage.json'
+      - '.github/workflows/windows-playback.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packaged-app:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publish the Windows app
+        shell: pwsh
+        run: ./desktop/build.ps1
+      - name: Verify WebView2 Runtime
+        shell: pwsh
+        run: |
+          function Get-WebViewRuntime {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (!(Get-WebViewRuntime)) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $result = Start-Process $installer -ArgumentList '/silent', '/install' -Wait -PassThru
+            if ($result.ExitCode) { throw "WebView2 installation failed ($($result.ExitCode))" }
+          }
+          $runtime = Get-WebViewRuntime
+          if (!$runtime) { throw 'WebView2 Runtime executable not found' }
+          Write-Output $runtime.VersionInfo.ProductVersion
+      - name: Launch the published EXE and test playback
+        shell: pwsh
+        run: node desktop/tests/native.cjs artifacts/windows/SportsWave.exe
+      - name: Upload Windows executable and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SportsWave-Windows-${{ github.sha }}
+          path: |
+            artifacts/windows/
+            artifacts/windows-native*
+          if-no-files-found: error
+          retention-days: 14
