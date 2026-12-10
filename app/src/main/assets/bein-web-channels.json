@@ -1,0 +1,62 @@
+[
+  {
+    "id": "freeshot-bein-1",
+    "label": "beIN SPORTS 1 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-arabia/197",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-2",
+    "label": "beIN SPORTS 2 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-2-arabia/198",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-3",
+    "label": "beIN SPORTS 3 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-3-arabia/199",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-4",
+    "label": "beIN SPORTS 4 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-4-arabia/200",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-5",
+    "label": "beIN SPORTS 5 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-5-arabia/201",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-6",
+    "label": "beIN SPORTS 6 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-6-arabia/202",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-7",
+    "label": "beIN SPORTS 7 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-7-arabia/203",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-8",
+    "label": "beIN SPORTS 8 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-8-arabia/230",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-9",
+    "label": "beIN SPORTS 9 Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-9-arabia/326",
+    "provider": "FreeShot"
+  },
+  {
+    "id": "freeshot-bein-news",
+    "label": "beIN SPORTS News Arabia",
+    "url": "https://freeshot.live/live-tv/bein-sports-news-arabia/352",
+    "provider": "FreeShot"
+  }
+]

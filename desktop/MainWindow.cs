@@ -48,6 +48,7 @@ public class MainWindow : Form
                 object? result = action switch {
                     "schedule" => await Schedule(m.GetProperty("date").GetString()!),
                     "viprowListings" => await ViprowListings(m.GetProperty("path").GetString()!),
+                    "openBeinWebChannel" => OpenBeinWebChannel(m.GetProperty("key").GetString()!),
                     "openBeinXtra" => OpenBrowser("https://www.beinsportsxtra.com/beinsportsxtra"),
                     "openOfficialCoverage" => OpenBrowser(OfficialCoverage.UrlFor(m.GetProperty("key").GetString()!)),
                     "openViprowEvent" => OpenViprowEvent(m.GetProperty("path").GetString()!),
@@ -98,6 +99,19 @@ public class MainWindow : Form
         if (!Regex.IsMatch(path, @"\A/[a-z0-9-]{1,100}/[a-z0-9-]{1,300}-online-stream\z"))
             throw new ArgumentException("Invalid VIPRow event link.");
         return OpenBrowser("https://www.viprow.lc" + path);
+    }
+
+    static object? OpenBeinWebChannel(string key)
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SportsWave.ui.bein-web-channels.json")!;
+        using var pages = JsonDocument.Parse(stream);
+        foreach (var page in pages.RootElement.EnumerateArray()) {
+            if (page.GetProperty("id").GetString() != key) continue;
+            var url = page.GetProperty("url").GetString();
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0)
+                return OpenBrowser(uri.AbsoluteUri);
+        }
+        throw new ArgumentException("Unknown beIN watch page.");
     }
 
     static object? OpenBrowser(string url)

@@ -91,6 +91,15 @@ async function testApp(cdp, fixture, seeded) {
     })`);
     assert.ok(result.catalog.bundled >= 9 && result.catalog.directContinuous >= 7);
     assert.ok(result.catalog.channelRows >= result.catalog.bundled + 1);
+    result.beinWatchPages = await evaluate(`Array.from(beinWatchPages.values()).map(page => {
+        const card = Array.from(document.querySelectorAll('article.card')).find(row =>
+            row.querySelector('strong')?.textContent === page.name && row.querySelector('.meta')?.textContent === 'Multi-sport · ' + page.provider);
+        return { id: page.id, name: page.name, provider: page.provider, action: card?.querySelector('button')?.textContent };
+    })`);
+    assert.ok(result.beinWatchPages.length > 0);
+    assert.ok(result.beinWatchPages.every(page => page.action === 'Open in browser ↗'));
+    const unknown = await evaluate("call('openBeinWebChannel', {key:'https://example.invalid/'}).then(() => '', error => error.message)");
+    assert.match(unknown, /Unknown beIN watch page/);
     await search(title);
     await clickTab('schedule');
     await evaluate("Array.from(document.querySelectorAll('article.card button')).find(b => b.textContent === 'Watch').click()");

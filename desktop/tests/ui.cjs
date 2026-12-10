@@ -2,6 +2,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const webChannels = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../app/src/main/assets/bein-web-channels.json'), 'utf8'));
 
 (async () => {
     const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
@@ -12,7 +13,7 @@ const assert = require('node:assert/strict');
         page.on('pageerror', e => errors.push(e.message));
         await page.route('https://sportswave.local/**', route => {
             const f = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-            const file = f === 'official-coverage.json'
+            const file = ['official-coverage.json', 'bein-web-channels.json'].includes(f)
                 ? path.resolve(__dirname, '../../app/src/main/assets', f)
                 : path.resolve(__dirname, '../ui', f);
             return route.fulfill({ path: file, contentType: {
@@ -47,6 +48,8 @@ const assert = require('node:assert/strict');
                         result = section + listing + '<summary class="event-summary"><a href="//unrelated.example/stream" title="Bad"><time content="' + kickoff + '"></time></a></summary>';
                     } else if (m.action === 'openViprowEvent') {
                         window.openedEvents.push(m.path);
+                    } else if (m.action === 'openBeinWebChannel') {
+                        window.openedChannelPage = m;
                     } else if (m.action === 'openOfficialCoverage') {
                         window.openedCoverage = m.key;
                     } else if (m.action === 'import') {
@@ -68,6 +71,20 @@ const assert = require('node:assert/strict');
         await page.getByText('Alpha', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Open VIPRow event' }).click();
         assert.deepEqual(await page.evaluate(() => window.openedEvents), ['/nba/beta-vs-alpha-online-stream']);
+        const routing = await page.evaluate(() => {
+            const route = broadcasts => linkedChannels({ sourceIds: ['redbull-live'], broadcasts }, channels, beinWatchPages).map(c => c.name);
+            return {
+                listed: route([{ provider: 'beIN', channelName: 'beIN SPORTS 1' }, { provider: 'beIN', channelName: 'beIN SPORTS News' }]),
+                different: route([
+                    { provider: 'beIN', channelName: 'beIN SPORTS XTRA 1' }, { provider: 'beIN', channelName: 'beIN SPORTS 1 English' },
+                    { provider: 'beIN France', channelName: 'beIN SPORTS 1' }, { provider: 'beIN US', channelName: 'beIN SPORTS 1' },
+                    { provider: 'beIN', channelName: 'beIN SPORTS 1', sourceId: 'unrelated-channel' }
+                ])
+            };
+        });
+        assert.ok(routing.listed.includes('beIN SPORTS 1 Arabia') && routing.listed.includes('beIN SPORTS News Arabia'));
+        assert.ok(routing.listed.includes('Red Bull TV (Europe / MENA)'));
+        assert.deepEqual(routing.different, ['Red Bull TV (Europe / MENA)']);
         const guards = await page.evaluate(() => {
             const match = { sport: 'Football', startUtc: $('date').value + 'T14:00:00Z', home: 'Alpha', away: 'Beta' };
             const fixtures = unifiedGuide([{ ...match, id: 'first-team' }], [
@@ -85,9 +102,19 @@ const assert = require('node:assert/strict');
         await page.locator('[data-tab=live]').click();
         await page.getByText('Alpha', { exact: true }).waitFor();
         await page.locator('[data-tab=channels]').click();
-        assert.equal(await page.locator('.card').count(), 9);
+        assert.equal(await page.locator('.card').count(), 9 + webChannels.length);
+        assert.ok(webChannels.length, 'Expected at least one verified beIN watch page');
+        for (const channel of webChannels) {
+            const row = page.locator('article.card').filter({ has: page.getByText(channel.label, { exact: true }) })
+                .filter({ has: page.getByText('Multi-sport · ' + channel.provider, { exact: true }) });
+            await row.getByRole('button', { name: 'Open in browser' }).click();
+            const message = await page.evaluate(() => window.openedChannelPage);
+            assert.equal(message.key, channel.id);
+            assert.deepEqual(Object.keys(message).sort(), ['action', 'id', 'key']);
+            assert.equal(await page.locator('#player').isVisible(), false);
+        }
         await page.locator('#sport').selectOption('Football');
-        assert.equal(await page.locator('.card').count(), 8);
+        assert.equal(await page.locator('.card').count(), 8 + webChannels.length);
         await page.locator('#sport').selectOption('All sports');
         await page.locator('#import').click();
         await page.getByText('Test source', { exact: true }).waitFor();

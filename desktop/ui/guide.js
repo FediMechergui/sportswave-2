@@ -142,12 +142,19 @@ function unifiedGuide(scores, listings, catalog, day) {
     return rows.sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
 }
 
-function linkedChannels(event, channels) {
+function linkedChannels(event, channels, beinPages = new Map()) {
     const matches = channels.filter(c => event.sourceIds.includes(c.id));
     for (const b of event.broadcasts) {
         const found = channels.filter(c => b.sourceId ? c.id === b.sourceId : b.provider && c.provider === b.provider &&
             (b.channelId ? c.channelId === b.channelId : b.channelName && [c.name, ...(c.aliases || [])].includes(b.channelName)));
         if (found.length === 1 && !matches.includes(found[0])) matches.push(found[0]);
+        if (b.sourceId || b.channelId || b.provider?.trim().toLowerCase() !== 'bein') continue;
+        const mena = /^bein sports ([1-9]\d?|news)(?: arabia)?$/i.exec((b.channelName || '').trim().replace(/\s+/g, ' '));
+        if (!mena) continue;
+        const publishedName = 'bein sports ' + mena[1].toLowerCase() + ' arabia';
+        for (const page of beinPages.values()) {
+            if (page.name.toLowerCase() === publishedName && !matches.includes(page)) matches.push(page);
+        }
     }
     return matches;
 }

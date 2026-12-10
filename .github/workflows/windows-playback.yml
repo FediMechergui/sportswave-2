@@ -4,6 +4,7 @@ on:
     paths:
       - 'desktop/**'
       - 'app/src/main/assets/official-coverage.json'
+      - 'app/src/main/assets/bein-web-channels.json'
       - '.github/workflows/windows-playback.yml'
   workflow_dispatch:
 

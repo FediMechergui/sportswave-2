@@ -22,6 +22,8 @@ For the 10–13 December 2026 Mauritius Open, both apps include the organizer's 
 
 Open **Channels** for Bahrain Sports 1 and 2, Kuwait Sport and Kuwait Sport 2, Jordan Sports, Oman Sport, beIN SPORTS XTRA (US) and Red Bull TV (Europe/MENA). On 10 December 2026, all seven direct desktop feeds rendered advancing video in the packaged Windows WebView2 app. Windows opens the broadcaster's page for beIN SPORTS XTRA. Android also includes Alkass 1–4 through the broadcaster's Shoof service. If the Yacine catalog is unavailable, **Choose a broadcaster feed** opens the independently available regional channels. [Windows playback test](https://github.com/FediMechergui/sportswave-2/actions/runs/48529567716)
 
+The Android and Windows **Channels** screens also offer Arabic beIN SPORTS through FreeShot. Select the channel to open its public watch page in your browser. These pages work independently of the Yacine catalog and can display provider advertising. The channel checks include a separate result for Arabic XTRA and MAX. [Arabic beIN channel checks](docs/BEIN-WEB-2026-12-10.md)
+
 ## Build
 
 Open the repository in Android Studio, set the SDK directory in ignored `local.properties`, and run:

@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 const pending = new Map();
 let seq = 0, tab = 'schedule', events = [], channels = [], imported = [], bundled = [];
 let coverageRules = [];
+const beinWatchPages = new Map();
+const beinGroup = 'beIN channel watch pages';
 let generation = 0, loadingDay = '', eventsDay = '', scheduleNote = '', vipNote = '', vipBusy = false;
 const vipSections = new Map(), failedSections = new Set();
 let vipLive = [], vipPaths = [], lastSections = 0;
@@ -29,7 +31,7 @@ function el(tag, cls, text) {
     return n;
 }
 function adopt(c) {
-    const all = [...bundled, ...(Array.isArray(c) ? c : c?.sources || [])];
+    const all = [...bundled, ...(Array.isArray(c) ? c : c?.sources || []), ...beinWatchPages.values()];
     channels = [...new Map(all.map(source => [source.id || source.url, source])).values()];
     imported = Array.isArray(c?.events) ? c.events : [];
 }
@@ -120,13 +122,21 @@ function save(e) {
 function filtered(rows) {
     const q = $('search').value.trim().toLowerCase(), sport = $('sport').value;
     return rows.filter(e => (sport === 'All sports' || e.sport === sport || (tab === 'channels' && e.sport === 'Multi-sport')) &&
-        [e.name, e.home, e.away, e.sport, e.competition].join(' ').toLowerCase().includes(q));
+        [e.name, e.home, e.away, e.sport, e.competition, e.provider].join(' ').toLowerCase().includes(q));
 }
 function openExternal(action, args = {}) {
     return call(action, args).catch(err => { $('notice').textContent = err.message; });
 }
 function isBroadcasterPage(channel) {
     return channel.id === 'bein-xtra-us' && channel.broadcasterPage === true;
+}
+function channelAction(channel, showProvider = false) {
+    if (beinWatchPages.get(channel.id) === channel) {
+        const label = showProvider ? 'Open ' + channel.name + ' on ' + channel.provider : 'Open in browser';
+        return button(label + ' ↗', () => openExternal('openBeinWebChannel', { key: channel.id }));
+    }
+    if (isBroadcasterPage(channel)) return button('Open broadcaster ↗', () => openExternal('openBeinXtra'));
+    return null;
 }
 function button(text, action) {
     const b = el('button', '', text);
@@ -158,20 +168,19 @@ function render() {
     }));
     refreshNotice();
     if (isChannels) {
-        const groups = new Map();
+        const groups = new Map([[beinGroup, []]]);
         for (const c of rows) {
             const group = c.demo ? 'Playback samples' : c.catalogCategory || 'Channels';
             if (!groups.has(group)) groups.set(group, []);
             groups.get(group).push(c);
         }
         for (const [group, entries] of groups) {
+            if (!entries.length) continue;
             root.append(el('h2', '', group));
-            for (const c of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+            for (const c of entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
                 const row = el('article', 'card'), body = el('div', 'details');
                 body.append(el('div', 'meta', [c.sport, c.provider].filter(Boolean).join(' · ')), el('strong', '', c.name));
-                row.append(body, isBroadcasterPage(c)
-                    ? button('Open broadcaster ↗', () => openExternal('openBeinXtra'))
-                    : button('Watch', () => play(c)));
+                row.append(body, channelAction(c) || button('Watch', () => play(c)));
                 root.append(row);
             }
         }
@@ -194,14 +203,20 @@ function render() {
             body.append(el('div', 'muted', e.status || ''));
             const actions = el('div', 'actions'), star = button(e.relatedIds.some(id => saved.has(id)) ? '♥' : '♡', () => save(e));
             star.className = 'save'; star.title = 'Save event'; actions.append(star);
-            const linked = linkedChannels(e, channels);
-            const direct = linked.filter(c => !isBroadcasterPage(c));
+            const linked = linkedChannels(e, channels, beinWatchPages);
+            const direct = [];
+            const browserActions = [];
+            for (const channel of linked) {
+                const action = channelAction(channel, true);
+                if (action) browserActions.push(action);
+                else direct.push(channel);
+            }
             const official = officialCoverageLinks(e, coverageRules);
             for (const link of official) {
                 actions.append(button(link.label + ' ↗', () => openExternal('openOfficialCoverage', { key: link.id })));
             }
             if (direct.length) actions.append(button('Watch', () => play(direct[0], direct.slice(1))));
-            if (linked.some(isBroadcasterPage)) actions.append(button('Open broadcaster ↗', () => openExternal('openBeinXtra')));
+            actions.append(...browserActions);
             const pages = e.pages || (e.page ? [e.page] : []);
             pages.forEach((path, index) => {
                 const label = pages.length > 1 ? 'VIPRow option ' + (index + 1) : 'Open VIPRow event';
@@ -314,8 +329,23 @@ fetch('official-coverage.json').then(r => {
     return r.json();
 }).then(rules => { coverageRules = rules; render(); })
     .catch(err => { $('notice').textContent = err.message; });
-fetch('channels.json').then(r => r.json()).then(c => { bundled = c; return call('load'); })
-    .then(c => { adopt(c); render(); }).catch(err => { $('notice').textContent = err.message; });
+async function loadChannels() {
+    const [native, web] = await Promise.allSettled(['channels.json', 'bein-web-channels.json'].map(async file => {
+        const response = await fetch(file);
+        if (!response.ok) throw Error('Channel catalog unavailable.');
+        return response.json();
+    }));
+    if (native.status === 'fulfilled') bundled = native.value;
+    if (web.status === 'fulfilled') {
+        for (const page of web.value) {
+            beinWatchPages.set(page.id, { id: page.id, name: page.label, provider: page.provider,
+                sport: 'Multi-sport', catalogCategory: beinGroup });
+        }
+    }
+    adopt(await call('load'));
+    render();
+}
+loadChannels().catch(err => { $('notice').textContent = err.message; });
 refresh();
 refreshViprow();
 setInterval(() => {

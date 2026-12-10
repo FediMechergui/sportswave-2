@@ -6,6 +6,8 @@ This portable Windows x64 app bundles .NET and uses the Microsoft Edge WebView2 
 
 VIPRow’s live index refreshes every minute. The app discovers same-site sports sections through that index and refreshes their dated listings every ten minutes. “Open VIPRow event” opens the provider’s published event page in the default browser. The provider controls playback and regional availability. Fixtures with compatible squad qualifiers, the same two participants and kickoff times within five minutes share a row when the match is unambiguous. A provider schedule alone does not establish a live score.
 
+In **Channels**, the beIN watch pages show the channel name and independent provider. Select **Open in browser** to visit that channel’s fixed public page.
+
 **Continuous sports channels** include Bahrain Sports 1 and 2, Kuwait Sport and Sport 2, Jordan Sports, Oman Sport and Red Bull TV (Europe/MENA) in the desktop player. beIN SPORTS XTRA (US) opens its official broadcaster page. A separate HLS sample is available for player checks. An interrupted direct stream gets one reconnect attempt. When a match has multiple exact catalog broadcasts, the player can move to the next linked direct source. Retry playback restarts the sequence.
 
 **Catalog import** accepts direct HTTPS HLS/progressive sources as an array or an object with `sources` and `events`, as in `examples/catalog.json`. Event links use `sourceId` or explicit `broadcasts` references. Import replaces the imported catalog. DRM, custom headers, DASH and Android resolver playback require the Android app. Saved event IDs and imported data live under `%LOCALAPPDATA%\SportsWave\Desktop`.
