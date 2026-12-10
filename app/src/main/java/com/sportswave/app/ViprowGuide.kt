@@ -25,6 +25,17 @@ object ViprowGuide {
             eventPath.matches(uri.rawPath)
     }
 
+    fun serverChoices(page: WatchPage, html: String): List<WebPlayerChoice> {
+        if (page.provider != eventProvider) return emptyList()
+        val policy = WebProviders.sitePolicy(page) ?: return emptyList()
+        return Jsoup.parse(html, page.url).select(".stream-links-menu [data-uri]").mapNotNull { button ->
+            val url = button.absUrl("data-uri")
+            if (url == page.url || !policy.allowsNavigation(url, true) || URI(url).rawFragment != null) return@mapNotNull null
+            val label = button.text().ifBlank { "VIPRow server" }.take(80)
+            WebPlayerChoice(url, eventProvider, label)
+        }.distinctBy { it.url }.take(29)
+    }
+
     fun parseDirectory(html: String, live: Boolean): List<Event> {
         val document = Jsoup.parse(html, if (live) liveUrl else upcomingUrl)
         val rows = document.select("summary.event-summary a[href]")
@@ -55,7 +66,7 @@ object ViprowGuide {
                 sport = sport, competition = league, home = participants.first(), away = participants.getOrNull(1).orEmpty(),
                 hour = 0, minute = 0, image = ScheduleFeeds.imageFor(sport), startUtc = start.toString(),
                 demo = false, listingSource = if (live) liveSource else upcomingSource, status = "Schedule time only",
-                watchPages = listOf(WatchPage(eventProvider, url, label = "VIPRow · open event page"))
+                watchPages = listOf(WatchPage(eventProvider, url, label = "VIPRow"))
             )
         }
         check(rows.isEmpty() || events.isNotEmpty()) { "VIPRow event markup unavailable" }

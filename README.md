@@ -4,9 +4,9 @@
 
 Native Android sports discovery, calendar, and internal video player. Kotlin, native Android views, and AndroidX Media3. Android 8.0+; no companion player required.
 
-Windows x64 preview: [download the EXE](https://github.com/FediMechergui/sportswave-2/releases/tag/windows-v0.1.0). Includes public calendars/scores, channel import, and internal HLS playback. This is a separate desktop preview; Android Yacine resolvers and provider web players are not yet ported. See [desktop setup and limitations](desktop/README.md).
+The Windows x64 preview includes the live guide, native channel catalog and in-app players. The Windows playback workflow provides the current executable and its test report. [Windows builds](https://github.com/FediMechergui/sportswave-2/actions/workflows/windows-playback.yml) · [Desktop setup](desktop/README.md)
 
-Latest release: [SportsWave 2 v1.0.18](https://github.com/FediMechergui/sportswave-2/releases/tag/v1.0.18). Captures JW Player failures and tries another published server for the same event, with bounded retries and clear error codes. See the [JW recovery report](docs/JW-PLAYER-RECOVERY-2026-10-29.md). Includes the duplicate-fixture and sports-logo improvements from v1.0.17.
+Android v1.0.20 opens Arabic beIN SPORTS channels and VIPRow event players inside SportsWave. It uses the same signing key as v1.0.19 and can update that version in place. [Android releases](https://github.com/FediMechergui/sportswave-2/releases/latest)
 
 The subsequent [VIPRow investigation](docs/VIPROW-INVESTIGATION-2026-10-28.md) documents additional event coverage, sampled browser playback, and a reproduced host-policy defect in the linked reference app. VIPRow event discovery and reviewed player routing are included starting with v1.0.15.
 
@@ -20,9 +20,9 @@ When multiple providers list the same contest, its card brings together their sc
 
 For the 10–13 December 2026 Mauritius Open, both apps include the organizer's TV window for each round, the Golf Channel US watch page during that window, and the official guide to regional broadcasters. Golf Channel requires a participating TV-provider account. The round remains discoverable when the external match directories are unavailable. [DP World Tour regional TV guide](https://www.europeantour.com/dpworld-tour/news/articles/detail/how-to-watch-the-dp-world-tour/)
 
-Open **Channels** for Bahrain Sports 1 and 2, Kuwait Sport and Kuwait Sport 2, Jordan Sports, Oman Sport, beIN SPORTS XTRA (US) and Red Bull TV (Europe/MENA). On 10 December 2026, all seven direct desktop feeds rendered advancing video in the packaged Windows WebView2 app. Windows opens the broadcaster's page for beIN SPORTS XTRA. Android also includes Alkass 1–4 through the broadcaster's Shoof service. If the Yacine catalog is unavailable, **Choose a broadcaster feed** opens the independently available regional channels. [Windows playback test](https://github.com/FediMechergui/sportswave-2/actions/runs/48529567716)
+Open **Channels** for Bahrain Sports 1 and 2, Kuwait Sport and Kuwait Sport 2, Jordan Sports, Oman Sport, beIN SPORTS XTRA (US) and Red Bull TV (Europe/MENA). On 10 December 2026, all seven direct desktop feeds rendered advancing video in the packaged Windows WebView2 app. Android also includes Alkass 1–4 through the broadcaster's Shoof service. If the Yacine catalog is unavailable, **Choose a broadcaster feed** opens the independently available regional channels. [Windows playback test](https://github.com/FediMechergui/sportswave-2/actions/runs/48529567716)
 
-The Android and Windows **Channels** screens also offer Arabic beIN SPORTS through FreeShot. Select the channel to open its public watch page in your browser. These pages work independently of the Yacine catalog and can display provider advertising. The channel checks include a separate result for Arabic XTRA and MAX. [Arabic beIN channel checks](docs/BEIN-WEB-2026-12-10.md)
+In **Channels**, select Arabic beIN SPORTS 1–9 or News to watch through FreeShot inside SportsWave. VIPRow viewing options on match cards also stay in the app. The player blocks pop-up windows and filters website advertising around the video. Commercials carried in the broadcast may still play. [Arabic beIN channel checks](docs/BEIN-WEB-2026-12-10.md)
 
 ## Build
 

@@ -5,7 +5,7 @@ import org.json.JSONArray
 
 data class BeinChannelPage(val id: String, val label: String, val url: String, val provider: String)
 
-/** Channel pages are supplied by the packaged registry and opened in the device browser. */
+/** Channel pages are supplied by the packaged registry for the in-app player. */
 class BeinChannelPages private constructor(val pages: List<BeinChannelPage>) {
     companion object {
         fun load(context: Context): BeinChannelPages = context.assets.open("bein-web-channels.json")

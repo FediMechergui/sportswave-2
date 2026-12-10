@@ -8,6 +8,9 @@ class WebPlayerHealthTest {
         assertEquals("232403",WebPlayerHealth.code("SportsWaveJW:232403"))
         assertEquals("library",WebPlayerHealth.code("SportsWaveJW:library"))
         assertEquals("protected",WebPlayerHealth.code("SportsWaveJW:protected"))
+        assertEquals("embed", WebPlayerHealth.code("SportsWaveJW:embed"))
+        assertTrue(WebPlayerHealth.isPlaying("SportsWaveMedia:playing"))
+        assertFalse(WebPlayerHealth.isPlaying("SportsWaveJW:playing"))
         assertEquals("media",WebPlayerHealth.code("SportsWaveJW:media"))
         for(value in listOf("SportsWaveJW:232403 https://example.com","other:232403","SportsWaveJW:1234567","SportsWaveJW:alert(1)")) assertNull(WebPlayerHealth.code(value))
     }

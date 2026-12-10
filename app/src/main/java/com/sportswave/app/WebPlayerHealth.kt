@@ -3,12 +3,15 @@ package com.sportswave.app
 /** Observe terminal errors reported by the player. Only a bounded error code leaves the document. */
 object WebPlayerHealth {
     const val SOURCE = "https://sportswave.invalid/jw-health.js"
-    private val report = Regex("^SportsWaveJW:(library|protected|media|[0-9]{6})$")
+    private val report = Regex("^SportsWaveJW:(library|protected|embed|stalled|media|[0-9]{6})$")
 
     fun code(message: String): String? = report.matchEntire(message)?.groupValues?.get(1)
+    fun isPlaying(message: String): Boolean = message == "SportsWaveMedia:playing"
 
     fun message(code: String): String = when {
         code == "protected" -> "This provider could not play the protected broadcast"
+        code == "embed" -> "This provider does not allow playback inside this player"
+        code == "stalled" -> "The provider's video stopped advancing"
         code == "media" -> "The provider's video could not be played"
         code == "library" -> "The provider's JW Player library could not load"
         code in setOf("100011", "100012", "100013", "100014") -> "The provider's player licence is unavailable (JW $code)"
@@ -23,12 +26,13 @@ object WebPlayerHealth {
         (function () {
           if (window.__sportswaveJWHealth) return;
           window.__sportswaveJWHealth = true;
-          var reported = false, jwAttached = false;
+          var reported = false, jwAttached = false, playing = false;
+          var samples = new WeakMap();
           var reportCode = console.info.bind(console);
           var protectedError = /problem providing access to protected content|(?:DRM|licen[cs]e request) (?:error|failed|denied)/i;
 
           function emit(code) {
-            if (reported || !/^(library|protected|media|[0-9]{6})$/.test(String(code))) return;
+            if (reported || !/^(library|protected|embed|stalled|media|[0-9]{6})$/.test(String(code))) return;
             reported = true;
             reportCode('SportsWaveJW:' + code);
           }
@@ -56,6 +60,26 @@ object WebPlayerHealth {
           }, true);
           function scan() {
             if (reported) return;
+            for (var video of document.querySelectorAll('video')) {
+              if (video.paused || video.ended || video.seeking || !video.videoWidth) {
+                samples.delete(video);
+                continue;
+              }
+              var frames = typeof video.getVideoPlaybackQuality === 'function' ?
+                video.getVideoPlaybackQuality().totalVideoFrames : video.webkitDecodedFrameCount;
+              if (typeof frames !== 'number') continue;
+              var prior = samples.get(video);
+              var now = performance.now();
+              var advancing = prior && frames > prior.frames && video.currentTime > prior.time;
+              if (advancing && !playing) {
+                playing = true;
+                reportCode('SportsWaveMedia:playing');
+              }
+              var moved = prior && (prior.moved || advancing);
+              var last = !prior || advancing ? now : prior.last;
+              if (moved && video.readyState < 3 && now - last > 30000) emit('stalled');
+              samples.set(video, {frames:frames, time:video.currentTime, last:last, moved:moved});
+            }
             if (!jwAttached && typeof window.jwplayer === 'function') {
               try {
                 var player = window.jwplayer();
@@ -74,7 +98,11 @@ object WebPlayerHealth {
               var code = message.match(/Error\s*Code\s*:\s*([0-9]{6})/i);
               if (code) { emit(code[1]); return; }
             }
-            if (document.body && /jw\s*player failed to load/i.test(document.body.innerText || '')) emit('library');
+            if (document.body) {
+              var text = document.body.innerText || '';
+              if (/this stream cannot be played inside a sandboxed iframe on this site/i.test(text)) emit('embed');
+              if (/jw\s*player failed to load/i.test(text)) emit('library');
+            }
           }
           var tries = 0;
           function poll() {

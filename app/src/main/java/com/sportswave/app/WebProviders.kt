@@ -41,7 +41,8 @@ object WebProviders {
         }
     }
     fun viprowEvent(url: String): Boolean = uri(url)?.let { it.host=="viprow.im" && Regex("^/sports/[^/]+/[^/]+/[0-9]+/$").matches(it.rawPath) } ?: false
-    fun opensInBrowser(page: WatchPage): Boolean = page.provider == ViprowGuide.eventProvider && validPage(page)
+    fun sitePolicy(page: WatchPage, publishedUrl: String = page.url): WatchSitePolicy? = WatchSitePolicy.forEvent(page, publishedUrl)
+    fun sitePolicy(channel: BeinChannelPage): WatchSitePolicy? = WatchSitePolicy.forChannel(channel)
     fun metadataUrl(page: WatchPage,url: String): Boolean {
         val u=uri(url) ?: return false
         return when(page.provider) {
@@ -58,8 +59,19 @@ object WebProviders {
         repeat(4) { found.values.toList().forEach { r -> r.children.forEach { id -> rules.firstOrNull { it.id==id }?.let { found[id]=it } } } }
         return found.values.toList()
     }
+    internal val viprowPlayerFamily: List<WebProviderRule> by lazy { family(rules.first { it.id == "todaystreams" }) }
+    private val turnstileScript = Regex("/turnstile/v0/(?:[A-Za-z0-9_-]+/)*api\\.js")
+    private val escapedSeparator = Regex("%(?:2e|2f|5c)", RegexOption.IGNORE_CASE)
+    internal fun turnstile(url: String, document: Boolean): Boolean {
+        val u = uri(url) ?: return false
+        val path = u.rawPath
+        if (u.host != "challenges.cloudflare.com" || path != u.normalize().rawPath || escapedSeparator.containsMatchIn(path)) return false
+        if (path.startsWith("/cdn-cgi/challenge-platform/")) return !document || "/turnstile/" in path
+        return !document && turnstileScript.matches(path)
+    }
     fun allowsPlayerNavigation(entry: String,url: String,mainFrame: Boolean): Boolean {
         val selected=playerRule(entry) ?: return false
+        if (!mainFrame && turnstile(url, document = true)) return family(selected).any { it.id == "dembed" }
         val target=playerRule(url) ?: return false
         return if(mainFrame) target.id==selected.id else target in family(selected)
     }
@@ -82,7 +94,9 @@ object WebProviders {
     fun allowsPlayerResource(entry: String,url: String): Boolean {
         val u=uri(url) ?: return false
         val selected=playerRule(entry) ?: return false
-        return family(selected).any { u.host.lowercase(Locale.ROOT) in it.resources }
+        val permitted = family(selected)
+        return permitted.any { u.host.lowercase(Locale.ROOT) in it.resources } ||
+            (turnstile(url, document = false) && permitted.any { it.id == "dembed" })
     }
     fun pagesJson(pages: List<WatchPage>)=JSONArray(pages.map { JSONObject().put("provider",it.provider).put("url",it.url).put("eventId",it.eventId).put("label",it.label) })
     fun parsePages(rows: JSONArray?): List<WatchPage> {

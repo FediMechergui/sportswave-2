@@ -16,11 +16,11 @@ object ExtraScheduleFeeds {
     private val cache=ConcurrentHashMap<String,Pair<Long,List<Event>>>()
     val viprowSports=linkedMapOf("football" to "Football","basketball" to "Basketball","ice-hockey" to "Ice hockey","motorsports" to "Motorsport","boxing" to "Combat","mma-events" to "Combat","american-football" to "American football","rugby" to "Rugby","baseball" to "Baseball","tennis" to "Tennis","aussie-rules" to "Aussie rules","golf" to "Golf","darts" to "Darts","snooker" to "Snooker","volleyball" to "Volleyball","handball" to "Handball","horse-racing" to "Horse racing","cycling" to "Cycling","more-sports" to "Other")
 
-    fun get(url: String, hosts: Set<String> = setOf(URI(url).host)): String {
+    fun get(url: String, hosts: Set<String> = setOf(URI(url).host), allowedUrl: (String) -> Boolean = { true }): String {
         var current=url
         repeat(5) {
             val uri=WebProviders.uri(current)
-            require(uri!=null && uri.host in hosts) { "Unapproved provider redirect." }
+            require(uri!=null && uri.host in hosts && allowedUrl(current)) { "Unapproved provider redirect." }
             val c=URL(current).openConnection() as javax.net.ssl.HttpsURLConnection
             c.connectTimeout=10000;c.readTimeout=12000;c.instanceFollowRedirects=false
             c.setRequestProperty("User-Agent","Mozilla/5.0");c.setRequestProperty("Accept","application/json,text/html;q=0.9")

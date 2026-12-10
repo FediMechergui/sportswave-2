@@ -377,10 +377,10 @@ class MainActivity : Activity() {
         val channelPages = beinPages.forEvent(event, matches)
         val phase=EventSchedule.phase(event)
         val watchable=!event.demo && phase==AiringPhase.AIRING && (official.isNotEmpty() || matches.isNotEmpty() || event.watchPages.isNotEmpty() || channelPages.isNotEmpty())
-        val externalOnly = matches.isEmpty() && official.isEmpty() && channelPages.isEmpty() && event.watchPages.isNotEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider }
+        val viprowOnly = matches.isEmpty() && official.isEmpty() && channelPages.isEmpty() && event.watchPages.isNotEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider }
         val action = when {
-            externalOnly -> "Open event page"
-            channelPages.isNotEmpty() && matches.isEmpty() && official.isEmpty() && event.watchPages.isEmpty() -> "Open channel page"
+            viprowOnly -> "Watch with VIPRow"
+            channelPages.isNotEmpty() && matches.isEmpty() && official.isEmpty() && event.watchPages.isEmpty() -> "Watch channel"
             else -> "Watch now"
         }
         val card=column().apply {
@@ -421,7 +421,7 @@ class MainActivity : Activity() {
         val names=(official.map { it.label } + ChannelCatalog.unique(matches).map { it.name }+event.watchPages.map { it.label.ifBlank { it.provider } } + channelPages.map { it.label }).distinct()
         val label = when {
             official.isNotEmpty() -> "Official coverage · ${official.first().label}"
-            externalOnly && watchable -> "Open VIPRow event page"
+            viprowOnly && watchable -> "Watch with VIPRow"
             watchable -> "$action · ${names.first()}${if(names.size>1) " +${names.size-1}" else ""}"
             names.isNotEmpty() -> "${names.first()} · ${if(phase==AiringPhase.ENDED) "Broadcast ended" else "Starts ${event.kickoff(today).format(timeFormat)}"}"
             event.broadcasts.isNotEmpty() -> "${event.broadcasts.first().channelName} · Channel not in catalog"
@@ -441,28 +441,31 @@ class MainActivity : Activity() {
             if (source.integration == "yacine") listOf(source) + ChannelCatalog.alternatives(source, catalog) else listOf(source)
         }.distinctBy { it.id }
     }
-    private fun chooseEventPlayback(event: Event, matches: List<Source>, showChooser: Boolean = false) {
+    private fun chooseEventPlayback(event: Event, matches: List<Source>, showChooser: Boolean = false, previousChannelId: String? = null) {
         val official = OfficialCoverage.links(this, event)
         val (webChannels, nativeChannels) = matches.partition { it.integration == "web" }
         val native = ChannelCatalog.unique(nativeChannels)
         val pages = (event.watchPages + webChannels.map { WatchPage("direct", it.url, label=it.name) })
             .distinctBy { Triple(it.provider, it.url, it.eventId) }
         val title = listOf(event.home, event.away).filter(String::isNotBlank).joinToString(" vs ")
-        val channelPages = beinPages.forEvent(event, matches)
+        val channelPages = beinPages.forEvent(event, matches).filterNot { it.id == previousChannelId }
         val options = mutableListOf<Pair<String, () -> Unit>>()
         for (link in official) options.add(link.label to { openInBrowser(link.url) })
         for (channel in native) options.add("Channel · ${channel.name}" to { play(channel, eventAlternatives(nativeChannels), event) })
         for (page in pages) {
-            val label = page.label.ifBlank { page.provider }
-            options.add((if (WebProviders.opensInBrowser(page)) label else "Web player · $label") to {
+            val label = if (page.provider == ViprowGuide.eventProvider) "VIPRow" else page.label.ifBlank { page.provider }
+            options.add("Watch with $label" to {
                 val remaining = pages - page
-                val offerAlternatives = !WebProviders.opensInBrowser(page) &&
-                    (official.isNotEmpty() || remaining.isNotEmpty() || native.isNotEmpty() || channelPages.isNotEmpty())
+                val offerAlternatives = official.isNotEmpty() || remaining.isNotEmpty() || native.isNotEmpty() || channelPages.isNotEmpty()
                 remainingPlaybackOptions = if (offerAlternatives) event.copy(watchPages=remaining) else null
                 WebPlaybackActivity.open(this, page, title, otherEventOptions=offerAlternatives)
             })
         }
-        for (page in channelPages) options.add("${page.label} · Open ${page.provider} in browser" to { openInBrowser(page.url) })
+        for (channel in channelPages) options.add("${channel.label} · ${channel.provider}" to {
+            val offerAlternatives = official.isNotEmpty() || pages.isNotEmpty() || native.isNotEmpty() || channelPages.size > 1
+            remainingPlaybackOptions = event.copy(watchPages=pages).takeIf { offerAlternatives }
+            WebPlaybackActivity.openChannel(this, channel, offerAlternatives)
+        })
         if (options.isEmpty()) {
             Toast.makeText(this, "No other viewing options are listed for this event.", Toast.LENGTH_LONG).show()
             return
@@ -498,15 +501,15 @@ class MainActivity : Activity() {
         }
         if(!event.demo && phase==AiringPhase.AIRING && (matches.isNotEmpty() || event.watchPages.isNotEmpty() || channelPages.isNotEmpty())) {
             val action = when {
-                matches.isEmpty() && event.watchPages.isEmpty() -> "Open channel page"
-                matches.isEmpty() && channelPages.isEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider } -> "Open VIPRow event page"
+                matches.isEmpty() && event.watchPages.isEmpty() -> "Watch channel"
+                matches.isEmpty() && channelPages.isEmpty() && event.watchPages.all { it.provider == ViprowGuide.eventProvider } -> "Watch with VIPRow"
                 else -> "Watch now"
             }
             space(content,18); content.addView(button(action,true) { dialog.dismiss(); chooseEventPlayback(event,matches) })
         } else if (!event.demo && phase == AiringPhase.UPCOMING) {
             event.watchPages.firstOrNull { it.provider == ViprowGuide.eventProvider }?.let { listing ->
                 space(content, 18)
-                content.addView(button("Open VIPRow event page") {
+                content.addView(button("View VIPRow event") {
                     dialog.dismiss()
                     WebPlaybackActivity.open(this, listing, event.home)
                 })
@@ -532,9 +535,9 @@ class MainActivity : Activity() {
         }
         val channelPages = beinPages.pages.filter { (it.label + " " + it.provider).contains(query.trim(), true) }
         if (channelPages.isNotEmpty()) {
-            section("beIN channel pages")
+            section("beIN sports channels")
             for (page in channelPages) {
-                padded(body, button("${page.label}\nOpen ${page.provider} in browser") { openInBrowser(page.url) }, bottom=8)
+                padded(body, button("${page.label}\nWatch with ${page.provider}") { WebPlaybackActivity.openChannel(this, page) }, bottom=8)
             }
         }
         if (others.isNotEmpty()) {
@@ -578,9 +581,9 @@ class MainActivity : Activity() {
             play(source, variants)
             return
         }
-        val labels = listOf("Play in SportsWave") + pages.map { "Open ${it.provider} in browser" }
+        val labels = listOf("Play native channel") + pages.map { "Watch with ${it.provider}" }
         AlertDialog.Builder(this).setTitle(source.name).setItems(labels.toTypedArray()) { _, index ->
-            if (index == 0) play(source, variants) else openInBrowser(pages[index - 1].url)
+            if (index == 0) play(source, variants) else WebPlaybackActivity.openChannel(this, pages[index - 1])
         }.setNegativeButton("Cancel", null).show()
     }
     private fun sourceRow(source: Source) {
@@ -636,7 +639,7 @@ class MainActivity : Activity() {
             remainingPlaybackOptions = null
             if (resultCode == RESULT_OK && event != null) {
                 val native = BroadcastRouting.matches(event, store.all()).filterNot { it.integration == "web" }
-                chooseEventPlayback(event, native, showChooser=true)
+                chooseEventPlayback(event, native, showChooser=true, previousChannelId=data?.getStringExtra("previousChannelId"))
             }
             return
         }

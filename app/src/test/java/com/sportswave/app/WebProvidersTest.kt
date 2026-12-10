@@ -35,6 +35,21 @@ class WebProvidersTest {
         assertTrue(BroadcastRouting.matches(event,listOf(candidate)).isEmpty())
         assertEquals(listOf(candidate),BroadcastRouting.matches(event.copy(sourceId=candidate.id),listOf(candidate)))
     }
+    @Test fun permitsInteractiveVerificationOnlyForTheReviewedNestedPlayer() {
+        val widget = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/ov2/example"
+        val script = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+        assertTrue(WebProviders.allowsPlayerNavigation(entry, widget, false))
+        assertTrue(WebProviders.allowsPlayerResource(entry, script))
+        assertTrue(WebProviders.allowsPlayerResource("https://dembed.st/premiumtv/example", widget))
+        assertFalse(WebProviders.allowsPlayerNavigation(entry, widget, true))
+        assertFalse(WebProviders.allowsPlayerNavigation(entry, script, false))
+        assertNull(WebProviders.playerRule(widget))
+        assertFalse(WebProviders.allowsPlayerResource("https://snrt.player.easybroadcast.io/events/test", widget))
+        for (url in listOf("https://challenges.cloudflare.com/other", widget.replace(".com/", ".com.evil/"),
+                widget + "/../../../../../../../oops", widget + "/%2e%2e/x")) {
+            assertFalse(WebProviders.allowsPlayerResource(entry, url))
+        }
+    }
     @Test fun onlyTerminalResponsesFromReviewedPlayerDocumentsTriggerFailover() {
         val child = "https://thedaddy.li/stream/stream-318.php"
         for (code in listOf(401, 403, 404, 410, 502)) {

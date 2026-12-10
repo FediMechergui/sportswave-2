@@ -5,6 +5,20 @@ import org.junit.Test
 
 class ViprowGuideTest {
     private val gamePath = "/australia-nbl/illawarra-hawks-vs-tasmania-jackjumpers-online-stream"
+    @Test fun playerChoicesUseOnlyPublishedServerButtonsForTheSelectedFixture() {
+        val page = WatchPage(ViprowGuide.eventProvider, "https://www.viprow.lc$gamePath")
+        val html = """
+            <div class="stream-links-menu">
+                <button data-uri="$gamePath-1">Server 1</button><button data-uri="$gamePath-1">Duplicate</button>
+                <button data-uri="$gamePath-2">Server 2 HD</button>
+                <button data-uri="https://other.example$gamePath-3">Sponsor</button>
+                <button data-uri="/basketball/other-online-stream-4">Other game</button>
+            </div><button data-uri="$gamePath-3">Outside the server menu</button>
+        """.trimIndent()
+        val servers = ViprowGuide.serverChoices(page, html)
+        assertEquals(listOf("${page.url}-1","${page.url}-2"),servers.map { it.url })
+        assertEquals(listOf("Server 1", "Server 2 HD"),servers.map { it.label })
+    }
     private fun row(path: String, title: String, time: String) = """
         <summary class="event-summary"><a href="$path" title="$title">
         <i class="vip-row-icon australia"></i><time content="$time">08:30</time>$title</a></summary>

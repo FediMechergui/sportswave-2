@@ -3,10 +3,8 @@ package com.sportswave.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.ActivityNotFoundException
 import android.content.pm.ActivityInfo
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -19,7 +17,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -28,6 +25,9 @@ import java.util.concurrent.Executors
 /** Public provider webpages remain in their own browser engine, separate from native HLS. */
 class WebPlaybackActivity: Activity() {
     private lateinit var page: WatchPage
+    private var channel: BeinChannelPage? = null
+    private var sitePolicy: WatchSitePolicy? = null
+    private val siteLayoutScript by lazy { assets.open("provider-player.js").bufferedReader().use { it.readText() } }
     private lateinit var root: FrameLayout
     private lateinit var layout: LinearLayout
     private lateinit var surface: FrameLayout
@@ -52,29 +52,33 @@ class WebPlaybackActivity: Activity() {
 
         fun open(activity: Activity,page: WatchPage,title: String, otherEventOptions: Boolean = false) {
             require(WebProviders.validPage(page))
-            if (WebProviders.opensInBrowser(page)) {
-                openInBrowser(activity, page.url)
-                return
-            }
-            val intent = Intent(activity, WebPlaybackActivity::class.java)
+            launch(activity, Intent(activity, WebPlaybackActivity::class.java)
                 .putExtra("watchPage", WebProviders.pagesJson(listOf(page)).toString())
-                .putExtra("title", title).putExtra("otherEventOptions", otherEventOptions)
-            if (otherEventOptions) activity.startActivityForResult(intent, EVENT_OPTIONS_REQUEST)
-            else activity.startActivity(intent)
+                .putExtra("title", title), otherEventOptions)
         }
-        private fun openInBrowser(activity: Activity, url: String) {
-            try {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(activity, "A web browser is required to open this event page.", Toast.LENGTH_LONG).show()
-            }
+
+        fun openChannel(activity: Activity, channel: BeinChannelPage, otherEventOptions: Boolean = false) {
+            launch(activity, Intent(activity, WebPlaybackActivity::class.java)
+                .putExtra("beinChannelId", channel.id).putExtra("title", channel.label), otherEventOptions)
+        }
+
+        private fun launch(activity: Activity, intent: Intent, otherEventOptions: Boolean) {
+            intent.putExtra("otherEventOptions", otherEventOptions)
+            if (otherEventOptions) activity.startActivityForResult(intent, EVENT_OPTIONS_REQUEST) else activity.startActivity(intent)
         }
     }
     private fun dp(value: Int)=(value*resources.displayMetrics.density).toInt()
     private fun label(value: String,size: Float=13f)=TextView(this).apply { text=value;textSize=size;setTextColor(Color.WHITE);setPadding(dp(12),dp(10),dp(12),dp(10)) }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        page=runCatching { WebProviders.parsePages(JSONArray(intent.getStringExtra("watchPage"))).single() }.getOrElse { finish();return }
+        val channelId = intent.getStringExtra("beinChannelId")
+        page = if (channelId != null) {
+            val selected = BeinChannelPages.load(this).pages.singleOrNull { it.id == channelId } ?: run { finish(); return }
+            channel = selected
+            WatchPage("freeshot", selected.url, label=selected.label)
+        } else {
+            runCatching { WebProviders.parsePages(JSONArray(intent.getStringExtra("watchPage"))).single() }.getOrElse { finish(); return }
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor=Color.rgb(12,15,20);window.navigationBarColor=Color.BLACK
         root=FrameLayout(this).apply { setBackgroundColor(Color.BLACK);fitsSystemWindows=true }
@@ -85,17 +89,25 @@ class WebPlaybackActivity: Activity() {
         layout.addView(bar)
         status=label("Finding published provider players…",12f).apply { setTextColor(Color.LTGRAY);accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
         layout.addView(status)
-        providerPage = label("Open VIPRow event in browser").apply { visibility = View.GONE }
+        providerPage = label("View VIPRow event").apply { visibility = View.GONE }
         layout.addView(providerPage)
         if (intent.getBooleanExtra("otherEventOptions", false)) {
             layout.addView(label("Other viewing options").apply {
-                setOnClickListener { setResult(RESULT_OK); finish() }
+                setOnClickListener { setResult(RESULT_OK, Intent().putExtra("previousChannelId", channel?.id)); finish() }
             })
         }
         surface=FrameLayout(this);layout.addView(surface,LinearLayout.LayoutParams(-1,0,1f))
         loading=ProgressBar(this);surface.addView(loading,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.CENTER))
         val controls=LinearLayout(this)
-        listOf("Servers" to { showChoices() },"Retry" to { attemptedPlayers.clear();if(choices.isEmpty()) discover() else play(selected) },"Refresh servers" to { discover() }).forEach { (name,action) -> controls.addView(label(name).apply { setTextColor(Color.rgb(255,77,67));isClickable=true;setOnClickListener { action() } },LinearLayout.LayoutParams(0,dp(52),1f)) }
+        val singlePage = channel != null
+        fun control(name: String, action: () -> Unit) {
+            controls.addView(label(name).apply {
+                setTextColor(Color.rgb(255,77,67)); isFocusable=true; setOnClickListener { action() }
+            },LinearLayout.LayoutParams(0,dp(52),1f))
+        }
+        if (!singlePage) control("Servers") { showChoices() }
+        control("Retry") { attemptedPlayers.clear(); if(choices.isEmpty()) discover() else play(selected) }
+        if (!singlePage) control("Refresh servers") { discover() }
         layout.addView(controls);root.addView(layout,FrameLayout.LayoutParams(-1,-1));setContentView(root)
         discover()
     }
@@ -104,11 +116,28 @@ class WebPlaybackActivity: Activity() {
         settings.javaScriptEnabled=true;settings.domStorageEnabled=true
         settings.allowFileAccess=false;settings.allowContentAccess=false
         settings.mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.mediaPlaybackRequiresUserGesture=false;settings.javaScriptCanOpenWindowsAutomatically=false;settings.setSupportMultipleWindows(false)
+        settings.mediaPlaybackRequiresUserGesture=false;settings.javaScriptCanOpenWindowsAutomatically=false;settings.setSupportMultipleWindows(true)
         settings.cacheMode=android.webkit.WebSettings.LOAD_NO_CACHE
+        settings.setGeolocationEnabled(false)
+        setDownloadListener { _, _, _, _, _ -> }
+        webChromeClient = RestrictedChromeClient()
         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
         if(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) WebView.setWebContentsDebuggingEnabled(true)
     }
+    private open class RestrictedChromeClient : WebChromeClient() {
+        override fun onCreateWindow(v: WebView?, dialog: Boolean, gesture: Boolean, result: android.os.Message?) = false
+        override fun onJsAlert(v: WebView?, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+            result.cancel(); return true
+        }
+        override fun onJsConfirm(v: WebView?, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+            result.cancel(); return true
+        }
+        override fun onJsPrompt(v: WebView?, url: String?, message: String?, value: String?, result: android.webkit.JsPromptResult): Boolean {
+            result.cancel(); return true
+        }
+        override fun onPermissionRequest(request: android.webkit.PermissionRequest) { request.deny() }
+    }
+
     private fun emptyResponse()=WebResourceResponse("text/plain","UTF-8",ByteArrayInputStream(ByteArray(0)))
     private fun disposeMetadata() { val old=metadata;metadata=null;old?.let { root.removeView(it);runCatching { it.stopLoading() };it.destroy() } }
     private fun disposePlayer() { hideFullscreen();val old=browser;browser=null;old?.let { surface.removeView(it);runCatching { it.stopLoading();it.loadUrl("about:blank") };it.destroy() } }
@@ -116,6 +145,26 @@ class WebPlaybackActivity: Activity() {
     private fun discover() {
         generation++;val request=generation;selected=0;choices=emptyList();blocked.clear();attemptedPlayers.clear();disposeMetadata();disposePlayer()
         providerPage.visibility = View.GONE
+        sitePolicy = channel?.let { WebProviders.sitePolicy(it) } ?: WebProviders.sitePolicy(page)
+        if (channel != null || page.provider == ViprowGuide.eventProvider) {
+            val site = sitePolicy
+            if (site == null) { error("No supported player is available for this page."); return }
+            val label = channel?.label ?: "VIPRow"
+            found(listOf(WebPlayerChoice(site.entryUrl, page.provider, label)))
+            if (page.provider == ViprowGuide.eventProvider) worker.execute {
+                val servers = runCatching {
+                    val html = ExtraScheduleFeeds.get(site.entryUrl, allowedUrl={ site.allowsNavigation(it,true) })
+                    ViprowGuide.serverChoices(page, html)
+                }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (!stopped && !isFinishing && !isDestroyed && sitePolicy === site && servers.isNotEmpty()) {
+                        val published = servers.associateBy { it.url }
+                        choices = (choices.map { published[it.url] ?: it } + servers).distinctBy { it.url }.take(30)
+                    }
+                }
+            }
+            return
+        }
         loading.visibility=View.VISIBLE;status.text="Finding published players · ${page.label.ifBlank { page.provider }}…"
         if(page.provider=="direct" && WebProviders.playerRule(page.url)?.id!="daddy") { choices=listOf(WebPlayerChoice(page.url,WebProviders.playerRule(page.url)!!.id,page.label));play(0);return }
         if(page.provider in setOf("streamcenter","direct")) {
@@ -149,8 +198,16 @@ class WebPlaybackActivity: Activity() {
                         val decoded=runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
                         if(!eventLoaded) {
                             if(WebProviders.viprowEvent(decoded) && WebProviders.metadataUrl(page,decoded)) {
-                                providerPage.setOnClickListener { openInBrowser(this@WebPlaybackActivity, decoded) }
-                                providerPage.visibility = View.VISIBLE
+                                sitePolicy = WebProviders.sitePolicy(page, decoded)
+                                sitePolicy?.let { site ->
+                                    providerPage.setOnClickListener {
+                                        disposeMetadata()
+                                        val link = WebPlayerChoice(site.entryUrl, page.provider, "VIPRow event")
+                                        choices = (choices + link).distinctBy { it.url }
+                                        play(choices.indexOfFirst { it.url == link.url })
+                                    }
+                                    providerPage.visibility = View.VISIBLE
+                                }
                                 eventLoaded=true;v.loadUrl(decoded);return@evaluateJavascript
                             }
                         } else {
@@ -168,6 +225,10 @@ class WebPlaybackActivity: Activity() {
             }
             override fun onReceivedError(v: WebView,r: WebResourceRequest,e: android.webkit.WebResourceError) { if(r.isForMainFrame && metadata===v) { disposeMetadata();error("Provider page could not load. Refresh servers to retry.") } }
             override fun onReceivedHttpError(v: WebView,r: WebResourceRequest,e: WebResourceResponse) { if(r.isForMainFrame && metadata===v) { disposeMetadata();error("Provider page returned HTTP ${e.statusCode}.") } }
+            override fun onRenderProcessGone(v: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (metadata === v) { disposeMetadata(); error("Provider discovery stopped. Refresh servers to retry.") }
+                return true
+            }
         }
         view.loadUrl(page.url)
         view.postDelayed({ if(metadata===view && request==generation) { disposeMetadata();error("Provider discovery timed out. Refresh servers to retry.") } },25000)
@@ -181,76 +242,148 @@ class WebPlaybackActivity: Activity() {
         AlertDialog.Builder(this).setTitle("Published servers · language may be unverified").setItems(choices.map { "${it.label} · ${it.provider}" }.toTypedArray()) { _,i -> attemptedPlayers.clear();play(i) }.setNegativeButton("Cancel",null).show()
     }
     private fun play(index: Int) {
+        val attempt = ++generation
         selected=index;disposePlayer();blocked.clear()
         val choice=choices.getOrNull(index) ?: return
-        val entry=choice.url;check(WebProviders.playerRule(entry)!=null)
+        val entry = choice.url
+        val site = sitePolicy?.takeIf { it.allowsNavigation(entry, true) }
+        check(site != null || WebProviders.playerRule(entry) != null)
         attemptedPlayers.add(entry)
         var failed=false
+        var playedVideo=false
         loading.visibility=View.VISIBLE
-        status.text="${choice.label} · Provider programming may differ. Use Servers if video stalls."
+        status.text="Loading ${choice.label}…"
         val view=newBrowser();browser=view;surface.addView(view,0,FrameLayout.LayoutParams(-1,-1))
         val frameNavigations = mutableSetOf<String>()
-        fun recover(reason: String) {
+        fun selectedSiteFrame(url: String, destination: String?): Boolean =
+            site != null && (destination in setOf("frame","iframe") || (destination.isNullOrEmpty() && url in frameNavigations)) &&
+                site.allowsNavigation(url, false) && !WebProviders.turnstile(url, document=false)
+        fun destination(request: WebResourceRequest): String? =
+            request.requestHeaders.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest",true) }?.value
+        fun recover(reason: String, endAttempt: Boolean = false) {
             if (browser !== view || stopped || failed) return
             failed = true
             loading.visibility = View.GONE
-            val next = WebPlayerHealth.next(choices, attemptedPlayers)
+            if (endAttempt) disposePlayer()
+            val next = if (endAttempt && site != null) null else WebPlayerHealth.next(choices, attemptedPlayers)
             if (next == null) {
                 val action = when {
                     intent.getBooleanExtra("otherEventOptions", false) -> "Choose Other viewing options."
-                    providerPage.visibility == View.VISIBLE -> "You can open this event on VIPRow."
-                    else -> "Refresh servers to check again."
+                    providerPage.visibility == View.VISIBLE && site == null -> "View the VIPRow event for more options."
+                    page.provider == ViprowGuide.eventProvider -> "Use Servers or Retry."
+                    else -> "Use Retry to check again."
                 }
-                error("$reason. No untried published servers remain. $action")
+                error(if (site == null) "$reason. No untried published servers remain. $action" else "$reason. $action")
                 return
             }
             status.text = "$reason. Trying another published server…"
-            view.postDelayed({
-                if (browser === view && !stopped && !isDestroyed && !isFinishing) play(next)
+            root.postDelayed({
+                if (generation == attempt && !stopped && !isDestroyed && !isFinishing) play(next)
             }, 1200)
         }
         val earlyScripts=androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
-        if(earlyScripts) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view,WebPlayerHealth.script,WebProviders.rules.flatMap { it.hosts }.map { "https://$it" }.toSet())
+        val applySiteLayout = site != null || page.provider == "viprow" || choice.provider == "todaystreams"
+        if (earlyScripts) {
+            val origins = site?.documentOrigins ?: WebProviders.rules.flatMap { it.hosts }.map { "https://$it" }.toSet()
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view, WebPlayerHealth.script, origins)
+            if (applySiteLayout) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view, siteLayoutScript, origins)
+        }
         if(choice.provider=="alba" && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view,"if(typeof window.chrome==='undefined')window.chrome={};",setOf("https://pl.matchlivehd.com"))
         }
         view.webViewClient=object: WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView,r: WebResourceRequest): Boolean {
                 val url = r.url.toString()
-                val allowed = WebProviders.allowsPlayerNavigation(entry, url, r.isForMainFrame)
+                val allowed = site?.allowsNavigation(url, r.isForMainFrame) ?: WebProviders.allowsPlayerNavigation(entry, url, r.isForMainFrame)
+                if (!allowed && site != null && r.isForMainFrame && (r.isRedirect || !r.hasGesture()) &&
+                    r.url.host == android.net.Uri.parse(site.entryUrl).host) {
+                    recover("The provider redirected away from the selected broadcast", endAttempt=true)
+                }
                 if (allowed && !r.isForMainFrame && frameNavigations.size < 64) frameNavigations.add(url)
                 return !allowed
             }
+            override fun onPageStarted(v: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (browser !== v || site == null) return
+                if (!site.allowsNavigation(url, true)) {
+                    v.stopLoading()
+                    recover("The provider redirected away from the selected broadcast", endAttempt=true)
+                    return
+                }
+                // The website's own server buttons can change the current broadcast URI within this event.
+                if (page.provider == ViprowGuide.eventProvider) {
+                    val currentUrl = url.substringBefore('#')
+                    var current = choices.indexOfFirst { it.url == currentUrl }
+                    if (current < 0 && choices.size < 30) {
+                        choices = choices + WebPlayerChoice(currentUrl, page.provider, "VIPRow server")
+                        current = choices.lastIndex
+                    }
+                    if (current >= 0) selected = current
+                    attemptedPlayers.add(currentUrl)
+                }
+                failed = false
+                playedVideo = false
+                loading.visibility = View.VISIBLE
+            }
             override fun shouldInterceptRequest(v: WebView,r: WebResourceRequest): WebResourceResponse? {
-                val allowed=if(r.isForMainFrame) WebProviders.allowsPlayerNavigation(entry,r.url.toString(),true) else WebProviders.allowsPlayerResource(entry,r.url.toString())
+                val url = r.url.toString()
+                val allowed = if (site != null) {
+                    val dest = destination(r)
+                    if (r.isForMainFrame || dest in setOf("iframe","frame","document"))
+                        site.allowsNavigation(url, r.isForMainFrame) else site.allowsResource(url)
+                } else if(r.isForMainFrame) WebProviders.allowsPlayerNavigation(entry,url,true) else WebProviders.allowsPlayerResource(entry,url)
                 if(!allowed && blocked.add(r.url.host.orEmpty()) && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) android.util.Log.i("SportsWaveWeb","Blocked host=${r.url.host} main=${r.isForMainFrame}")
                 return if(allowed) null else emptyResponse()
             }
-            override fun onPageFinished(v: WebView,url: String) { if(browser===v) { loading.visibility=View.GONE;if(!earlyScripts) v.evaluateJavascript(WebPlayerHealth.script,null) } }
-            override fun onReceivedError(v: WebView,r: WebResourceRequest,e: android.webkit.WebResourceError) { if(r.isForMainFrame) recover("Player page unavailable") }
+            override fun onPageFinished(v: WebView,url: String) {
+                if (browser !== v || failed) return
+                loading.visibility = View.GONE
+                if (!earlyScripts) {
+                    v.evaluateJavascript(WebPlayerHealth.script,null)
+                    if (applySiteLayout) v.evaluateJavascript(siteLayoutScript,null)
+                }
+                if (!playedVideo) status.text = "${choice.label} · Tap the player if playback hasn’t started."
+            }
+            override fun onReceivedError(v: WebView,r: WebResourceRequest,e: android.webkit.WebResourceError) {
+                if (r.isForMainFrame) recover("Player page unavailable")
+                else if (selectedSiteFrame(r.url.toString(), destination(r)) &&
+                    e.errorCode in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT)) recover("The provider’s player could not connect")
+            }
             override fun onReceivedHttpError(v: WebView,r: WebResourceRequest,e: WebResourceResponse) {
                 if(browser !== v || failed) return
                 if(r.isForMainFrame) recover("Player page returned HTTP ${e.statusCode}")
                 else {
                     val url = r.url.toString()
-                    val destination = r.requestHeaders.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
-                    if (WebProviders.failedPlayerFrame(entry, url, e.statusCode, e.mimeType, destination, url in frameNavigations)) {
+                    val destination = destination(r)
+                    val failedFrame = if (site != null) {
+                        selectedSiteFrame(url, destination) && e.statusCode >= 400
+                    } else WebProviders.failedPlayerFrame(entry, url, e.statusCode, e.mimeType, destination, url in frameNavigations)
+                    if (failedFrame) {
                         recover("Embedded player returned HTTP ${e.statusCode}")
                     }
                 }
             }
             override fun onRenderProcessGone(v: WebView,detail: android.webkit.RenderProcessGoneDetail): Boolean { if(browser===v) { disposePlayer();error("Web player stopped. Use Retry to reopen it.") };return true }
         }
-        view.webChromeClient=object: WebChromeClient() {
+        view.webChromeClient=object: RestrictedChromeClient() {
             override fun onConsoleMessage(message:android.webkit.ConsoleMessage):Boolean {
+                if (browser !== view || stopped) return false
+                val origin = message.sourceId().orEmpty()
+                if (origin != WebPlayerHealth.SOURCE &&
+                    !(site?.allowsResource(origin) ?: WebProviders.allowsPlayerResource(entry,origin))) return false
+                if (WebPlayerHealth.isPlaying(message.message())) {
+                    if (failed && site == null) return false
+                    failed = false
+                    playedVideo = true
+                    loading.visibility = View.GONE
+                    status.text = "${choice.label} · Video started"
+                    return true
+                }
+                if (failed) return false
                 val code=WebPlayerHealth.code(message.message()) ?: return false
-                if(browser!==view || stopped || failed || (message.sourceId()!=WebPlayerHealth.SOURCE && !WebProviders.allowsPlayerResource(entry,message.sourceId()))) return false
                 if(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0) android.util.Log.i("SportsWaveWeb","Player error=$code")
-                recover(WebPlayerHealth.message(code))
+                recover(WebPlayerHealth.message(code), endAttempt=code in setOf("protected","embed"))
                 return true
             }
-            override fun onCreateWindow(v: WebView?,dialog: Boolean,gesture: Boolean,result: android.os.Message?)=false
-            override fun onPermissionRequest(request: android.webkit.PermissionRequest) { request.deny() }
             override fun onShowCustomView(v: View,callback: CustomViewCallback) {
                 if(customView!=null) { callback.onCustomViewHidden();return }
                 previousOrientation=requestedOrientation;requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;customView=v;customCallback=callback;layout.visibility=View.GONE;root.addView(v,FrameLayout.LayoutParams(-1,-1))
@@ -260,7 +393,12 @@ class WebPlaybackActivity: Activity() {
             override fun onHideCustomView() { hideFullscreen() }
         }
         view.loadUrl(entry)
-        view.postDelayed({ if(browser===view && !failed) { loading.visibility=View.GONE;status.text="${choice.label} · If video is blank or buffering, use Servers or Retry." } },25000)
+        view.postDelayed({
+            if (browser === view && !failed && !playedVideo) {
+                loading.visibility = View.GONE
+                status.text = "${choice.label} · Tap Play or use Retry if the player is blank."
+            }
+        },25000)
     }
     private fun hideFullscreen() {
         customView?.let { root.removeView(it);requestedOrientation=previousOrientation };customView=null;val callback=customCallback;customCallback=null;callback?.onCustomViewHidden()

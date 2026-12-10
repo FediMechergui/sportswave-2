@@ -11,16 +11,21 @@ class BeinChannelPagesTest {
         integration="yacine", provider="beIN", catalogCategory="beIN SPORTS (720P)")
     private fun event(ref: Broadcast) = Catalog.events.first().copy(demo=false, broadcasts=listOf(ref))
 
-    @Test fun exactChannelKeepsItsNativeSourceAndOffersTheRegisteredBrowserPage() {
+    @Test fun exactChannelKeepsItsNativeSourceAndOffersTheRegisteredInAppPlayer() {
         val page = catalog.forSource(native).single()
         assertEquals("freeshot-bein-9", page.id)
         assertEquals("https://freeshot.live/live-tv/bein-sports-9-arabia/326", page.url)
         assertFalse(WebProviders.validPage(WatchPage("direct",page.url)))
+        assertFalse(WebProviders.validPage(WatchPage("freeshot",page.url)))
+        val policy = requireNotNull(WebProviders.sitePolicy(page))
+        assertEquals(page.url,policy.entryUrl)
+        assertTrue(policy.allowsNavigation(page.url,true))
+        assertFalse(policy.allowsNavigation("https://freeshot.live/",true))
         assertEquals(listOf(page),catalog.forEvent(event(Broadcast(sourceId=native.id)),listOf(native)))
         assertEquals("freeshot-bein-news",catalog.forSource(native.copy(name="beIN News")).single().id)
     }
 
-    @Test fun namedArabicChannelCanOpenItsBrowserPageWithNoCachedYacineRecords() {
+    @Test fun namedArabicChannelCanOpenItsInAppPlayerWithNoCachedYacineRecords() {
         val refs = listOf("beIN SPORTS 9", "بي إن سبورتس ٩", "beIN SPORTS 9 HD")
         for (name in refs) {
             assertEquals("freeshot-bein-9", catalog.forEvent(event(Broadcast(provider="beIN",channelName=name)),emptyList()).single().id)
