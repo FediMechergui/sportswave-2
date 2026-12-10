@@ -49,6 +49,7 @@ public class MainWindow : Form
                     "schedule" => await Schedule(m.GetProperty("date").GetString()!),
                     "viprowListings" => await ViprowListings(m.GetProperty("path").GetString()!),
                     "openBeinXtra" => OpenBrowser("https://www.beinsportsxtra.com/beinsportsxtra"),
+                    "openOfficialCoverage" => OpenBrowser(OfficialCoverage.UrlFor(m.GetProperty("key").GetString()!)),
                     "openViprowEvent" => OpenViprowEvent(m.GetProperty("path").GetString()!),
                     "load" => File.Exists(Path.Combine(data, "catalog.json")) ? JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(Path.Combine(data, "catalog.json"))) : null,
                     "import" => Import(),

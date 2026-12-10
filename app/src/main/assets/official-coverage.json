@@ -1,0 +1,48 @@
+[
+  {
+    "id": "mauritius-open-2026",
+    "sport": "Golf",
+    "title": "AfrAsia Bank Mauritius Open",
+    "competition": "DP World Tour",
+    "aliases": ["AfrAsia Bank Mauritius Open", "The AfrAsia Bank Mauritius Open", "DP World Tour Mauritius Open", "Mauritius Open"],
+    "zone": "Indian/Mauritius",
+    "rounds": [
+      {"startUtc": "2026-12-10T08:30:00Z", "endUtc": "2026-12-10T13:30:00Z"},
+      {"startUtc": "2026-12-11T08:30:00Z", "endUtc": "2026-12-11T13:30:00Z"},
+      {"startUtc": "2026-12-12T08:30:00Z", "endUtc": "2026-12-12T13:30:00Z"},
+      {"startUtc": "2026-12-13T08:00:00Z", "endUtc": "2026-12-13T13:00:00Z"}
+    ],
+    "links": [
+      {
+        "id": "mauritius-2026-us-r1",
+        "round": 1,
+        "label": "Golf Channel US · Round 1 · TV provider sign-in",
+        "url": "https://www.golfchannel.com/watch/live/afrasia-bank-mauritius-open-rd-1"
+      },
+      {
+        "id": "mauritius-2026-us-r2",
+        "round": 2,
+        "label": "Golf Channel US · Round 2 · TV provider sign-in",
+        "url": "https://www.golfchannel.com/watch/live/afrasia-bank-mauritius-open-rd-2"
+      },
+      {
+        "id": "mauritius-2026-us-r3",
+        "round": 3,
+        "label": "Golf Channel US · Round 3 · TV provider sign-in",
+        "url": "https://www.golfchannel.com/watch/live/afrasia-bank-mauritius-open-rd-3"
+      },
+      {
+        "id": "mauritius-2026-us-r4",
+        "round": 4,
+        "label": "Golf Channel US · Final round · TV provider sign-in",
+        "url": "https://www.golfchannel.com/watch/live/afrasia-bank-mauritius-open-final-rd"
+      },
+      {
+        "id": "mauritius-2026-tv-guide",
+        "label": "DP World Tour · TV guide by country",
+        "expiresUtc": "2026-12-13T20:00:00Z",
+        "url": "https://www.europeantour.com/dpworld-tour/news/articles/detail/how-to-watch-the-dp-world-tour/"
+      }
+    ]
+  }
+]

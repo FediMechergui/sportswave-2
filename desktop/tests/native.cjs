@@ -84,6 +84,14 @@ async function testApp(cdp, fixture, seeded) {
     assert.equal(await cards(), 1);
     await clickTab('channels');
     assert.equal(await cards(), 1);
+    await search('');
+    result.catalog = await evaluate(`({
+        bundled: bundled.length, directContinuous: bundled.filter(c => c.continuous && c.url).length,
+        channelRows: document.querySelectorAll('article.card').length
+    })`);
+    assert.ok(result.catalog.bundled >= 9 && result.catalog.directContinuous >= 7);
+    assert.ok(result.catalog.channelRows >= result.catalog.bundled + 1);
+    await search(title);
     await clickTab('schedule');
     await evaluate("Array.from(document.querySelectorAll('article.card button')).find(b => b.textContent === 'Watch').click()");
     assert.equal(await evaluate("$('player').open && $('playing').textContent"), title);
@@ -113,6 +121,37 @@ async function testApp(cdp, fixture, seeded) {
     fs.writeFileSync(path.join(artifacts, 'windows-native.png'), Buffer.from(screenshot.data, 'base64'));
     await evaluate("$('close').click()");
     await waitFor(() => evaluate("!$('player').open && playback === null"), 5000, 'player cleanup');
+    // Render a real round from the EXE's embedded publisher catalog even when the external
+    // schedules are empty. Pin only this check's clock so it also runs after the tournament.
+    await waitFor(() => evaluate("typeof coverageRules !== 'undefined' && coverageRules.some(r => r.id === 'mauritius-open-2026')"),
+        12_000, 'the bundled Mauritius Open coverage rules');
+    try {
+        result.officialCoverage = await evaluate(`(() => {
+            const saved = { now: Date.now, events, imported, vipLive, sections: new Map(vipSections),
+                date: $('date').value, search: $('search').value, sport: $('sport').value };
+            window.restoreNativeCoverageCheck = () => {
+                Date.now = saved.now;
+                events = saved.events; imported = saved.imported; vipLive = saved.vipLive;
+                vipSections.clear(); for (const [key, rows] of saved.sections) vipSections.set(key, rows);
+                $('date').value = saved.date; $('search').value = saved.search; $('sport').value = saved.sport;
+                render(); delete window.restoreNativeCoverageCheck;
+            };
+            Date.now = () => Date.parse('2026-12-10T10:00:00Z');
+            events = []; imported = []; vipLive = []; vipSections.clear();
+            $('date').value = localDay(Date.now()); $('search').value = 'Mauritius Open'; $('sport').value = 'All sports';
+            render();
+            const cards = [...document.querySelectorAll('article.card')];
+            return { asOf: new Date(Date.now()).toISOString(), externalFixtures: events.length + vipLive.length + vipSections.size,
+                count: cards.length, title: cards[0]?.querySelector('.team')?.textContent,
+                actions: [...(cards[0]?.querySelectorAll('.actions button:not(.save)') || [])].map(b => b.textContent) };
+        })()`);
+        assert.equal(result.officialCoverage.count, 1);
+        assert.match(result.officialCoverage.title, /AfrAsia Bank Mauritius Open.*Round 1/);
+        assert.ok(result.officialCoverage.actions.some(label => label.includes('Golf Channel US') && label.includes('TV provider sign-in')));
+        assert.ok(result.officialCoverage.actions.some(label => label.includes('DP World Tour') && label.includes('TV guide')));
+        const shot = await send('Page.captureScreenshot', { format: 'png' });
+        fs.writeFileSync(path.join(artifacts, 'windows-native-official-guide.png'), Buffer.from(shot.data, 'base64'));
+    } finally { await evaluate('window.restoreNativeCoverageCheck?.()'); }
     result.packagedPlaybackPassed = true;
     console.log('PASS: native WebView2, schedule, saved, live, channels, HLS video frames, fullscreen, player close.');
 

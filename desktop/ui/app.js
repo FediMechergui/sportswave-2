@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const pending = new Map();
 let seq = 0, tab = 'schedule', events = [], channels = [], imported = [], bundled = [];
+let coverageRules = [];
 let generation = 0, loadingDay = '', eventsDay = '', scheduleNote = '', vipNote = '', vipBusy = false;
 const vipSections = new Map(), failedSections = new Set();
 let vipLive = [], vipPaths = [], lastSections = 0;
@@ -142,13 +143,19 @@ function render() {
     // Keep the category's sport and the live index's status when both publish the same event.
     const listings = new Map([...sections, ...vipLive].map(event => [event.id, event]));
     for (const event of sections) if (listings.get(event.id).live) listings.get(event.id).sport = event.sport;
-    const guide = unifiedGuide(events, [...listings.values()], imported, $('date').value);
+    const day = $('date').value;
+    const baseRows = unifiedGuide(events, [...listings.values()], imported, day);
+    const guide = officialCoverageGuide(baseRows, day, coverageRules);
     const select = $('sport');
     const sports = new Set([...guide, ...channels].map(row => row.sport).filter(Boolean));
     for (const opt of select.options) sports.delete(opt.value);
     for (const sport of [...sports].sort()) select.add(new Option(sport, sport));
-    const rows = filtered(isChannels ? channels : guide.filter(e =>
-        tab === 'live' ? e.live : tab === 'saved' ? e.relatedIds.some(id => saved.has(id)) : true));
+    const now = Date.now();
+    const rows = filtered(isChannels ? channels : guide.filter(e => {
+        if (tab === 'live') return e.live || (e.scheduledCoverage && Date.parse(e.startUtc) <= now && now < Date.parse(e.endUtc));
+        if (tab === 'saved') return e.relatedIds.some(id => saved.has(id));
+        return true;
+    }));
     refreshNotice();
     if (isChannels) {
         const groups = new Map();
@@ -189,10 +196,18 @@ function render() {
             star.className = 'save'; star.title = 'Save event'; actions.append(star);
             const linked = linkedChannels(e, channels);
             const direct = linked.filter(c => !isBroadcasterPage(c));
+            const official = officialCoverageLinks(e, coverageRules);
+            for (const link of official) {
+                actions.append(button(link.label + ' ↗', () => openExternal('openOfficialCoverage', { key: link.id })));
+            }
             if (direct.length) actions.append(button('Watch', () => play(direct[0], direct.slice(1))));
             if (linked.some(isBroadcasterPage)) actions.append(button('Open broadcaster ↗', () => openExternal('openBeinXtra')));
-            if (e.page) actions.append(button('Open VIPRow event ↗', () => openExternal('openViprowEvent', { path: e.page })));
-            if (!linked.length && !e.page) actions.append(el('span', 'badge', 'No linked broadcast'));
+            const pages = e.pages || (e.page ? [e.page] : []);
+            pages.forEach((path, index) => {
+                const label = pages.length > 1 ? 'VIPRow option ' + (index + 1) : 'Open VIPRow event';
+                actions.append(button(label + ' ↗', () => openExternal('openViprowEvent', { path })));
+            });
+            if (!linked.length && !e.page && !official.length) actions.append(el('span', 'badge', 'No linked broadcast'));
             row.append(time, body, actions); root.append(row);
         }
     }
@@ -294,6 +309,11 @@ $('import').onclick = async () => {
     } catch (err) { $('notice').textContent = err.message; }
 };
 $('date').value = localDay(Date.now());
+fetch('official-coverage.json').then(r => {
+    if (!r.ok) throw new Error('Official coverage guide unavailable.');
+    return r.json();
+}).then(rules => { coverageRules = rules; render(); })
+    .catch(err => { $('notice').textContent = err.message; });
 fetch('channels.json').then(r => r.json()).then(c => { bundled = c; return call('load'); })
     .then(c => { adopt(c); render(); }).catch(err => { $('notice').textContent = err.message; });
 refresh();

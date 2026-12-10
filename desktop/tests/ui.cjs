@@ -7,11 +7,15 @@ const assert = require('node:assert/strict');
     const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
     try {
         const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, timezoneId: 'UTC' });
+        await page.clock.setFixedTime(new Date('2026-11-05T14:00:00Z'));
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
         await page.route('https://sportswave.local/**', route => {
             const f = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-            return route.fulfill({ path: path.resolve(__dirname, '../ui', f), contentType: {
+            const file = f === 'official-coverage.json'
+                ? path.resolve(__dirname, '../../app/src/main/assets', f)
+                : path.resolve(__dirname, '../ui', f);
+            return route.fulfill({ path: file, contentType: {
                 '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json'
             }[path.extname(f)] });
         });
@@ -43,6 +47,8 @@ const assert = require('node:assert/strict');
                         result = section + listing + '<summary class="event-summary"><a href="//unrelated.example/stream" title="Bad"><time content="' + kickoff + '"></time></a></summary>';
                     } else if (m.action === 'openViprowEvent') {
                         window.openedEvents.push(m.path);
+                    } else if (m.action === 'openOfficialCoverage') {
+                        window.openedCoverage = m.key;
                     } else if (m.action === 'import') {
                         result = {
                             sources: [
@@ -58,6 +64,7 @@ const assert = require('node:assert/strict');
             } };
         });
         await page.goto('https://sportswave.local/');
+        await page.waitForFunction(() => !loadingDay && !vipBusy && channels.length && events.length);
         await page.getByText('Alpha', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Open VIPRow event' }).click();
         assert.deepEqual(await page.evaluate(() => window.openedEvents), ['/nba/beta-vs-alpha-online-stream']);
@@ -123,6 +130,13 @@ const assert = require('node:assert/strict');
         assert.deepEqual(await page.evaluate(() => [events.length, events[0].live, events[0].status.startsWith('Last score update ')]), [1, false, true]);
         await page.evaluate(() => { $('date').value = '2026-11-03'; return refresh(); });
         assert.equal(await page.evaluate(() => events.length), 0);
+        // A missing VIPRow listing must still leave a dated official way to find the round.
+        await page.clock.setFixedTime(new Date('2026-12-10T10:45:00Z'));
+        await page.locator('#date').fill('2026-12-10');
+        await page.getByRole('button', { name: /Golf Channel US.*Round 1/ }).click();
+        assert.equal(await page.evaluate(() => window.openedCoverage), 'mauritius-2026-us-r1');
+        await page.getByRole('button', { name: /TV guide by country/ }).click();
+        assert.equal(await page.evaluate(() => window.openedCoverage), 'mauritius-2026-tv-guide');
         assert.deepEqual(errors, []);
         console.log('PASS: merged ESPN, VIPRow and catalog event, date races, live, saved, channels, import, search and exact-source failover.');
     } finally { await browser.close(); }

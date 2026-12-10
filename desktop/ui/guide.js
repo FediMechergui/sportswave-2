@@ -82,6 +82,7 @@ function viprowListings(html, section) {
         const league = path.split('/')[1];
         // The live index can include sports whose category link points off site.
         const sport = category ? sectionSports[category] || category[0].toUpperCase() + category.slice(1)
+            : ['pga-tour', 'lpga-tour', 'dp-world-tour'].includes(league) ? 'Golf'
             : /baseball|mlb/.test(league) ? 'Baseball' : /cricket/.test(league) ? 'Cricket' : 'Other';
         events.push({
             id: `viprow:${path}:${startUtc}`, sport, competition: league.replaceAll('-', ' '), home, away, startUtc,
@@ -149,4 +150,54 @@ function linkedChannels(event, channels) {
         if (found.length === 1 && !matches.includes(found[0])) matches.push(found[0]);
     }
     return matches;
+}
+
+function officialRound(event, rule) {
+    if (event.demo || event.sport !== rule.sport) return 0;
+    const clean = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const title = clean([event.home, event.away].filter(Boolean).join(' '));
+    const suffix = title.match(/ (?:round|rd|r) ?([1-4])$/);
+    const base = suffix ? title.slice(0, suffix.index) : title;
+    if (!rule.aliases.some(alias => clean(alias) === base)) return 0;
+    const start = Date.parse(event.startUtc);
+    if (!Number.isFinite(start)) return 0;
+    const format = new Intl.DateTimeFormat('sv-SE', { timeZone: rule.zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const venueDay = format.format(start);
+    const round = rule.rounds.findIndex(window => {
+        const broadcast = Date.parse(window.startUtc);
+        return format.format(broadcast) === venueDay && start >= broadcast - 2 * 3600_000 && start < Date.parse(window.endUtc);
+    }) + 1;
+    return suffix && Number(suffix[1]) !== round ? 0 : round;
+}
+
+function officialCoverageLinks(event, rules = [], now = Date.now()) {
+    return rules.flatMap(rule => {
+        const round = officialRound(event, rule);
+        if (!round) return [];
+        const window = rule.rounds[round - 1];
+        const active = now >= Date.parse(window.startUtc) && now < Date.parse(window.endUtc);
+        return rule.links.filter(link => (!link.expiresUtc || now < Date.parse(link.expiresUtc))
+            && (!link.round || (active && round === link.round)));
+    });
+}
+
+function officialCoverageGuide(existing, day, rules = []) {
+    let events = [...existing];
+    for (const rule of rules) {
+        rule.rounds.forEach((window, i) => {
+            if (localDay(window.startUtc) !== day) return;
+            const round = i + 1;
+            const id = rule.id + '-r' + round;
+            const matches = events.filter(event => officialRound(event, rule) === round);
+            const pages = [...new Set(matches.flatMap(event => event.pages || [event.page]).filter(Boolean))];
+            const sourceIds = [...new Set(matches.flatMap(event => event.sourceIds || [event.sourceId]).filter(Boolean))];
+            const relatedIds = [...new Set([id, ...matches.flatMap(event => event.relatedIds || [event.id])])];
+            const live = matches.find(event => event.live);
+            events = events.filter(event => !matches.includes(event));
+            events.push({ id, relatedIds, sourceIds, pages, page: pages[0], broadcasts: matches.flatMap(event => event.broadcasts || []),
+                home: rule.title + ' · Round ' + round, away: '', sport: rule.sport, competition: rule.competition,
+                ...window, scheduledCoverage: true, live: Boolean(live), status: live?.status ? live.status + ' · TV coverage window' : 'Scheduled TV coverage' });
+        });
+    }
+    return events.sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
 }
